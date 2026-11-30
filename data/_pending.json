@@ -1,1 +1,48 @@
-[]
+[
+  {
+    "pid": "p_mx31mk1h2wn",
+    "at": "2026-11-30T09:05:57.749Z",
+    "name": "蔡妤蓁",
+    "title": "中小企業數位轉型",
+    "company": "購威經濟股份有限公司",
+    "services": [
+      "政府計畫承辦",
+      "企業教育訓練",
+      "企業常年顧問",
+      "數位管理系統"
+    ],
+    "targets": [
+      "30人以上中南部中小企業 (製造業者)"
+    ],
+    "have": [
+      "我有400家中南部中小企業二代名單",
+      "我有適合推薦給製造業者的政府資源",
+      "我有每年至少辦理50場實體活動的經驗",
+      "我有認識多個執行政府計畫的法人單位",
+      "我有認識多個產業公協會"
+    ],
+    "want": [],
+    "tagline": [],
+    "business_items": "政府計畫承辦\n企業教育訓練\n企業常年顧問\n數位管理系統",
+    "website": "https://www.digiksp.com/",
+    "image": "",
+    "card": "",
+    "products": [],
+    "photoRefs": {
+      "image": {
+        "key": "pending/p_mx31mk1h2wn/image-912b88335577bb94.jpg",
+        "mime": "image/jpeg",
+        "bytes": 25951,
+        "sha256": "912b88335577bb948c5258b813a3df5fcdc7fa9b85b0ad1dc81a90d100ea4bf2"
+      },
+      "card": {
+        "key": "pending/p_mx31mk1h2wn/card-a970d2436ac0b4d5.jpg",
+        "mime": "image/jpeg",
+        "bytes": 58444,
+        "sha256": "a970d2436ac0b4d578d1905f277a11758c8876cb5b800e4dd33e2fe6188b7c73"
+      },
+      "products": []
+    },
+    "photoWarnings": []
+  }
+]
