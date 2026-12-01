@@ -597,7 +597,7 @@ MAX_PENDING(30) × MAX_PENDING_ENTRY_BYTES(96 KiB) = 2.88 MiB  <  MAX_DATA_BYTES
 
 ### 開站彈出廣告(POPUP_AD)
 
-打開名錄首頁約 1 秒後跳出一個可關閉的廣告視窗,內容全部在 `site-config.js` 的 `POPUP_AD`:
+打開名錄首頁立刻跳出一個可關閉的廣告視窗,內容全部在 `site-config.js` 的 `POPUP_AD`:
 
 - 改標題、文字、按鈕、連結、圖片(`image` 填 `images/ad.jpg` 之類,選填)後推上去即生效。
 - `categories`(選填)是分類清單,例如「誠徵專業別」:有填就變寬版,電腦多欄、手機單欄捲動,報名按鈕固定在底部。不想全列就刪掉項目或分類。
