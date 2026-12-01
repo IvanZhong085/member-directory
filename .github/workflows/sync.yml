@@ -12,6 +12,11 @@ on:
     branches: [main]
     paths: ['data/**', 'images/**']
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: '確定要一次刪除大量成員(超過 10 位或兩成)時才勾;平常不要勾'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -40,6 +45,10 @@ jobs:
         run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/sharp" sharp@0.33.5
 
       - name: 產生產出物並提交（推送被拒就重抓 main 重算再試）
+        env:
+          # build-data.mjs 遇到名單變空或驟減會拒絕重建(防止一次壞發布清空整個前台);
+          # 真的要大量刪除時,手動執行本 workflow 並勾選 allow_shrink。
+          ALLOW_SHRINK: ${{ inputs.allow_shrink && '1' || '0' }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
