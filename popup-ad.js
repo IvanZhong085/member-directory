@@ -20,13 +20,18 @@
   if (cfg.endDate && day > cfg.endDate) return;
 
   // 網址帶 ?noad 可暫時關掉(例如會議投影時);?ad 可強制顯示(檢查內容用)
+  // 參數要整個字比對(?ad、?ad=1、&ad&),避免 ?ad-campaign=… 之類的網址也被當成強制顯示
   var qs = location.search;
-  if (/[?&]noad\b/.test(qs)) return;
-  var force = /[?&]ad\b/.test(qs);
+  if (/[?&]noad(=|&|$)/.test(qs)) return;
+  var force = /[?&]ad(=|&|$)/.test(qs);
+
+  // 只在名錄首頁出現。別人分享的個人連結(#/member/…)、從 Google 個人頁按「在名錄中查看」、
+  // 從參訪頁點進某一組(#/group/…)的人,是來找特定的人或組,廣告擋在前面只會礙事。
+  if (!/^#?\/?$/.test(location.hash)) return;
 
   // 「看過」的紀錄:換 id 就等於換一檔新廣告,所有人會再看到一次
   var key = "popup-ad-seen:" + (cfg.id || "default");
-  var freq = cfg.frequency || "daily";   // "daily" 每天一次 / "session" 每次開瀏覽器一次 / "once" 只出現一次
+  var freq = cfg.frequency || "once";   // "once" 同一則只看一次 / "daily" 每天一次 / "session" 每次開瀏覽器一次
   var store = null;
   try { store = freq === "session" ? sessionStorage : localStorage; } catch (e) {}
   function seen() {
@@ -169,7 +174,7 @@
       cta.addEventListener("click", function () { dlg.close(); });
       foot.appendChild(cta);
     }
-    var skip = el("button", "pad-skip", freq === "daily" ? "今天不再顯示" : "關閉");
+    var skip = el("button", "pad-skip", freq === "daily" ? "今天不再顯示" : "不再顯示");
     skip.type = "button";
     foot.appendChild(skip);
     dlg.appendChild(body);

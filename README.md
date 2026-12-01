@@ -602,7 +602,8 @@ MAX_PENDING(30) × MAX_PENDING_ENTRY_BYTES(96 KiB) = 2.88 MiB  <  MAX_DATA_BYTES
 - 改標題、文字、按鈕、連結、圖片(`image` 填 `images/ad.jpg` 之類,選填)後推上去即生效。
 - `categories`(選填)是分類清單,例如「誠徵專業別」:有填就變寬版,電腦多欄、手機單欄捲動,報名按鈕固定在底部。不想全列就刪掉項目或分類。
 - 換一檔新廣告時改 `id`,看過舊廣告的人才會再看到。
-- `frequency`:`daily` 每人每天一次(預設)、`session` 每次開瀏覽器一次、`once` 只出現一次。
+- `frequency`:`once` 同一則廣告(同一個 `id`)每人只看一次(預設)、`daily` 每人每天一次、`session` 每次開瀏覽器一次。
+- 只在名錄首頁跳出;分享出去的個人連結(`#/member/…`)、分組連結(`#/group/…`)不會被廣告擋住。
 - `startDate` / `endDate` 設檔期;`enabled: false` 完全關閉,不會多下載任何東西。
 - 網址加 `?ad` 強制顯示(檢查內容);加 `?noad` 暫時不跳(例如會議投影)。
 

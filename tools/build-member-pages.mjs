@@ -18,7 +18,7 @@
 
    用法:在 repo 根目錄執行  node tools/build-member-pages.mjs
    同步網站資料的 workflow 每次發布都會自動跑;舊成員的頁面會自動清掉。 */
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import SITE from "../site-config.js";
@@ -38,6 +38,14 @@ const oneLine = s => clean(s).replace(/\s*\n\s*/g, " ");
 const jsonLd = o => JSON.stringify(o).replace(/</g, "\\u003c");
 
 const isRemoteImage = img => img && !/^data:/.test(img);
+/* 頁面上的照片用 tools/build-thumbs.mjs 產生的 480px WebP 縮圖(平均約 15KB),原圖動輒 70~250KB。
+   這頁是 Google 搜尋進來的人第一眼看到的,越輕越好。縮圖不存在時(例如還沒同步)退回原圖;
+   og:image / JSON-LD 仍用原圖,讓 LINE、Google 拿到清楚的大圖。 */
+const defaultHasThumb = rel => existsSync(join(ROOT, "images", rel));
+const thumbRel = img => "t/" + img.replace(/\.[^.]+$/, "") + "-m.webp";
+const photoPath = (img, hasThumb) => /\.(jpe?g|png|webp)$/i.test(img) && hasThumb(thumbRel(img))
+  ? "t/" + encodeURIComponent(img.replace(/\.[^.]+$/, "") + "-m.webp")
+  : encodeURIComponent(img);
 const imageUrl = img => SITE_BASE + "images/" + encodeURIComponent(img);
 const memberUrl = m => SITE_BASE + "m/" + encodeURIComponent(m.id) + ".html";
 const hasWebsite = m => /^https?:\/\//.test(clean(m.website));
@@ -121,7 +129,7 @@ function describe(m){
   return parts.join("").slice(0, 160);
 }
 
-function memberPage(m, g, isLeader){
+function memberPage(m, g, isLeader, hasThumb){
   const name = oneLine(m.name);
   const company = oneLine(m.company);
   const title = [name, company || oneLine(m.title), ORG].filter(Boolean).join("｜");
@@ -160,7 +168,7 @@ function memberPage(m, g, isLeader){
   const ld = `<script type="application/ld+json">${jsonLd(person)}</script>\n<script type="application/ld+json">${jsonLd(crumbs)}</script>\n`;
 
   const photo = isRemoteImage(m.image)
-    ? `<img class="photo" src="../images/${encodeURIComponent(m.image)}" alt="${esc(name)} 的照片" width="180" height="225">`
+    ? `<img class="photo" src="../images/${photoPath(m.image, hasThumb)}" alt="${esc(name)} 的照片" width="180" height="225">`
     : "";
   const tagline = list(m.tagline);
   /* 公司名與職稱已在標題區,這裡只在有官網時補一個連結,避免同一行字出現兩次 */
@@ -249,7 +257,7 @@ ${rows.map(r => `  <url><loc>${xmlEsc(r.loc)}</loc>${r.lastmod ? `<lastmod>${r.l
    涵蓋直接改 repo 的情況。"index" 也保留給成員一覽頁。 */
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function build(GROUPS){
+export function build(GROUPS, { hasThumb = defaultHasThumb } = {}){
   const files = new Map();
   const groups = [];
   const all = [];
@@ -262,7 +270,7 @@ export function build(GROUPS){
       if(!ID_RE.test(String(m.id)) || m.id === "index"){
         throw new Error(`成員 id 含不合法字元,拒絕產生分享頁:${JSON.stringify(m.id)}(${m.name})`);
       }
-      files.set(m.id + ".html", memberPage(m, g, m === leader));
+      files.set(m.id + ".html", memberPage(m, g, m === leader, hasThumb));
       members.push(m);
       all.push(m);
     }
