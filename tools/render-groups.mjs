@@ -74,6 +74,20 @@ try {
     });
     const codes = await page.locator("#grid .g-h").evaluateAll(nodes => nodes.map(node => node.textContent.split("/")[0]));
     assert.deepEqual(codes, groupCodes.slice(index * 6, index * 6 + 6), "每張需保留原順序,不得漏組或重複。");
+    // 溢出就不發布:寧可保留上一版正確的圖,也不要把字被切掉的圖推給 LINE bot 等外部系統。
+    // 判斷標準與 tests/groups-browser.test.mjs 的 fits() 相同。
+    const overflow = await page.evaluate(() => {
+      const grid = document.querySelector(".grid").getBoundingClientRect();
+      const issues = [];
+      for (const group of document.querySelectorAll(".g")) {
+        if (group.getBoundingClientRect().bottom > grid.bottom + 3) issues.push("小組超出版面:" + (group.querySelector(".g-h")?.textContent || ""));
+      }
+      for (const el of document.querySelectorAll(".g-h, .company, .position")) {
+        if (el.scrollWidth > el.clientWidth + 2) issues.push("文字橫向溢出:" + el.textContent);
+      }
+      return issues;
+    });
+    assert.deepEqual(overflow, [], `第 ${index + 1} 張產業小組表溢出,放棄輸出(請縮短該組內容或招募項目)。`);
     const sheet = page.locator("body > .sheet");
     const box = await sheet.boundingBox();
     assert.ok(box && box.width > 0 && box.height > 0, "找不到可見的 .sheet 區塊。");

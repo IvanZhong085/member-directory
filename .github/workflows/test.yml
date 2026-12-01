@@ -5,21 +5,37 @@
 # tests/concurrency.test.mjs 用真實的 Worker 原始碼配上一個忠實的假 GitHub
 # (含 git data API 與 fast-forward-only 的 ref 更新)重現這些交錯。
 # 加新功能時如果動到發布或認領路徑,請一併補上對應的交錯情境。
+#
+# 自動同步/渲染的提交是 GITHUB_TOKEN 推的,不會觸發 on.push —— 11/30 就是這樣,資料一改
+# 產業小組圖第二張溢出,卻沒有任何測試跑。所以另外:
+#   • 「渲染產業小組表」跑完(它接在「同步網站資料」後面)就對最新的 main 再測一次;
+#   • 每天早上定時測一次(抓 runner 字型更新之類與程式無關的變化);
+#   • main 上的測試、同步或渲染失敗 → 開一張 issue(或在既有那張留言)通知。
 name: 併發回歸測試
 
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ["同步網站資料", "渲染產業小組表"]
+    types: [completed]
+  schedule:
+    - cron: '17 23 * * *'   # 台灣時間每天 07:17
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
+    # 同步跑完後渲染會接著跑,只在渲染成功後測一次就好,避免重複
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.name == '渲染產業小組表' && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -61,6 +77,9 @@ jobs:
       - name: 成員公開介紹頁與 sitemap 測試(搜尋引擎收錄)
         run: node tests/member-pages.test.mjs
 
+      - name: 名單防呆(空資料、驟減拒絕重建)測試
+        run: node tests/data-guard.test.mjs
+
       - name: 公司資料安全合併測試
         run: node tests/company-merge.test.mjs
 
@@ -68,9 +87,12 @@ jobs:
         run: node tools/check-dead-code.mjs
 
   groups-browser:
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.name == '渲染產業小組表' && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -81,12 +103,49 @@ jobs:
       - name: 驗證內部及對外 JPG、列印與手機版
         run: node tests/groups-browser.test.mjs
       - name: 驗證每組大字圖及多頁 PDF
+        if: ${{ !cancelled() }}
         run: node tests/groups-large.test.mjs
       - name: 驗證完整單張、同寬字級比較及單頁 PDF
+        if: ${{ !cancelled() }}
         run: node tests/groups-single.test.mjs
 
       - name: 驗證公司職稱管理編輯及資料重建
+        if: ${{ !cancelled() }}
         run: node tests/company-admin-browser.test.mjs
 
       - name: 驗證開站彈出廣告(時機、關閉、每天一次、檔期、手機)
+        if: ${{ !cancelled() }}
         run: node tests/popup-ad-browser.test.mjs
+
+  # main 上出問題就開 issue 通知(PR 上的失敗 PR 頁面本來就看得到,不另外通知)
+  notify:
+    needs: [test, groups-browser]
+    if: ${{ always() && github.event_name != 'pull_request' && (contains(needs.*.result, 'failure') || github.event.workflow_run.conclusion == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: 開 issue 或在既有的那張留言
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPSTREAM: ${{ github.event.workflow_run.name }}
+          UPSTREAM_URL: ${{ github.event.workflow_run.html_url }}
+          UPSTREAM_RESULT: ${{ github.event.workflow_run.conclusion }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$UPSTREAM_RESULT" = "failure" ]; then
+            what="「$UPSTREAM」失敗,前台可能沒有更新:$UPSTREAM_URL"
+          else
+            what="自動測試失敗($EVENT),最新的 main 可能有問題:$RUN_URL"
+          fi
+          body="$what"$'\n\n'"處理完請關閉這張 issue。若是名單驟減被擋,確定要大量刪除時可手動執行「同步網站資料」並勾選 allow_shrink。"
+          num=$(gh api "repos/$REPO/issues?state=open&labels=site-alert&per_page=1" --jq '.[0].number // empty')
+          if [ -n "$num" ]; then
+            gh api "repos/$REPO/issues/$num/comments" -f body="$body" >/dev/null
+            echo "已在 #$num 留言"
+          else
+            gh api "repos/$REPO/issues" -f title="網站自動檢查失敗" -f body="$body" -f 'labels[]=site-alert' --jq '"已開 #" + (.number|tostring)'
+          fi

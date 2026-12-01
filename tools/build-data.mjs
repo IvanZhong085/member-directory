@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = join(ROOT, "data");
@@ -67,6 +68,28 @@ export function serializePublicProfiles(groups){
   return JSON.stringify(profiles, null, 2) + "\n";
 }
 
+/* 防呆:名單突然變空或大量減少時拒絕重建。
+   為什麼:data.js、m/ 個人頁、sitemap、roster.csv(連動 Google 試算表)全都由這裡往下產生並自動上線,
+   一次空資料或舊草稿覆蓋(10/1 發生過)就會把整個前台清空。正常的刪人一次只少幾位;
+   真的要大量刪除時,手動執行「同步網站資料」並勾選 allow_shrink(或本機設 ALLOW_SHRINK=1)。 */
+const SHRINK_LIMIT = { members: 10, ratio: 0.2, groups: 2 };
+export function checkShrink(prev, next, allow = false){
+  const count = gs => ({ groups: gs.length, members: gs.reduce((n, g) => n + ((g && g.members) || []).length, 0) });
+  const a = count(prev || []), b = count(next);
+  if(b.groups === 0 || b.members === 0) throw new Error(`名單是空的(${b.groups} 組、${b.members} 位),拒絕重建 data.js。`);
+  if(allow || a.members === 0) return;
+  const lostM = a.members - b.members, lostG = a.groups - b.groups;
+  if(lostM > SHRINK_LIMIT.members || lostM > a.members * SHRINK_LIMIT.ratio || lostG > SHRINK_LIMIT.groups){
+    throw new Error(`名單驟減:由 ${a.groups} 組 ${a.members} 位 → ${b.groups} 組 ${b.members} 位,拒絕重建 data.js。` +
+      `若確定要大量刪除,請手動執行「同步網站資料」並勾選 allow_shrink(本機:ALLOW_SHRINK=1)。`);
+  }
+}
+/* 讀目前 repo 裡的 data.js(上一次發布的結果);讀不到就當作沒有前例 */
+export function loadPrevGroups(file){
+  if(!existsSync(file)) return [];
+  try{ return createRequire(import.meta.url)(file); }catch(e){ return []; }
+}
+
 /* 直接執行時才寫檔;被 import 當函式庫時不動任何東西
    (extract-inline-photos.mjs 會 import 這支拿 INDEX_FILE / groupFilePath,不能拿掉這道)。
 
@@ -78,6 +101,7 @@ export function serializePublicProfiles(groups){
 if(import.meta.url === pathToFileURL(process.argv[1]).href){
   const groups = loadGroups();
   const out = join(ROOT, "data.js");
+  checkShrink(loadPrevGroups(out), groups, process.env.ALLOW_SHRINK === "1");
   const next = serializeDataJs(groups);
   const profilePath = join(DATA_DIR, "_public-profiles.json");
   const profileText = serializePublicProfiles(groups);
