@@ -37,21 +37,32 @@ const SITE = {
      • 網址加 ?ad 可強制顯示(檢查內容用);加 ?noad 可暫時關掉(例如會議投影)。 */
   POPUP_AD: {
     enabled: true,
-    id: "wanted-2026-12",           // 廣告代號,換內容就換一個(看過的人才會再看到新的)
+    id: "draw-2026-12",             // 廣告代號,換內容就換一個(看過的人才會再看到新的)
     frequency: "once",              // "once" 同一則廣告每人只看一次(換 id 才會再出現)/ "daily" 每人每天一次 / "session" 每次開瀏覽器一次
     startDate: "",                  // 檔期開始(YYYY-MM-DD),留空=立即
     endDate: "",                    // 檔期結束(含當天),留空=不限
     delayMs: 0,                     // 開站後幾毫秒才跳出;0 = 一打開就出現
     image: "",                      // 選填:圖片路徑或網址,例如 "images/ad.jpg"(建議寬 840px、jpg/webp、200KB 內)
     imageAlt: "",                   // 圖片的文字說明(給看不到圖的人)
-    kicker: "誠徵專業夥伴",           // 標題上方的小標籤(選填)
-    title: "這些專業別,雲榮鑽石分會還在等你!",
-    text: "以下 {count} 個專業別目前從缺。如果你或身邊的朋友正好從事這些行業,歡迎來例會參訪,一起交換引薦。",
-    /* 專業別清單:"groups" = 自動讀各產業小組的「招募項目」(和產業小組圖同一份資料),
-       在後台改招募項目就會同步到廣告。也可改成手寫陣列 [{ title, items: [...] }];刪掉這行就回到一般小視窗。 */
+    kicker: "幫分會牽個線",           // 標題上方的小標籤(選填)
+    title: "你身邊有做這些的朋友嗎?",
+    text: "雲榮鑽石分會還有 {count} 個專業別從缺,抽三張看看,認識的就傳給他!",
+    /* 專業別來源:"groups" = 自動讀各產業小組的「招募項目」(和產業小組圖同一份資料),
+       在後台改招募項目就會同步到廣告。也可改成手寫陣列 [{ title, items: [...] }]。 */
     categories: "groups",
-    link: "visitor.html",           // 點按鈕(或圖片)前往的網址;站外網址會開新分頁
-    linkText: "我要報名參訪 →",
+    /* 版型:"draw" = 抽卡(每次翻出幾張從缺專業別,可「換一批」);刪掉這行 = 列出全部的清單版。 */
+    mode: "draw",
+    draw: {
+      count: 3,                     // 一次抽幾張
+      knowText: "我認識!傳 LINE",
+      againText: "換一批",
+      // 按「我認識」時帶進 LINE 的訊息;{items} = 抽到的專業別,{url} = 網站網址 + shareLink
+      shareText: "嗨!我在雲榮鑽石分會,我們正在找「{items}」的專業夥伴,我第一個就想到你!每週例會歡迎來參訪看看:{url}",
+      shareLink: "visitor.html",
+    },
+    link: "visitor.html",           // 下方小連結(自己就是從缺專業的人用)
+    linkText: "我自己就是 → 報名參訪",
   },
+
 };
 if (typeof module !== "undefined") module.exports = SITE;

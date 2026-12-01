@@ -76,6 +76,93 @@
       .filter(function (c) { return c.items.length; });
   }
 
+  /* 抽卡:把所有從缺專業別洗成一副牌,每次發 n 張;「換一批」從剩下的牌繼續發,
+     發完再重洗(避開眼前這幾張),讓人一直按也不會馬上看到重複的。 */
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+  function buildDraw(body, pool, dlg) {
+    var d = cfg.draw || {};
+    var n = Math.max(1, Math.min(d.count || 3, pool.length));
+    var deck = [], current = [];
+    function next() {
+      if (deck.length < n) {
+        deck = shuffle(pool.filter(function (p) { return current.indexOf(p) < 0; }));
+        if (deck.length < n) deck = shuffle(pool.slice());
+      }
+      current = deck.splice(0, n);
+      return current;
+    }
+    var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    var grid = el("div", "pad-deck");
+    grid.style.setProperty("--n", n);
+    grid.setAttribute("role", "list");
+    var cards = [];
+    for (var i = 0; i < n; i++) {
+      var card = el("div", "pad-card");
+      card.setAttribute("role", "listitem");
+      card.style.setProperty("--i", i);
+      var inner = el("div", "pad-card-in");
+      var back = el("div", "pad-back");
+      back.setAttribute("aria-hidden", "true");
+      back.appendChild(el("b", "", "?"));
+      back.appendChild(el("small", "", "從缺專業"));
+      var front = el("div", "pad-front");
+      var h = el("h3"), g = el("small");
+      front.appendChild(h); front.appendChild(g);
+      inner.appendChild(back); inner.appendChild(front);
+      card.appendChild(inner);
+      grid.appendChild(card);
+      cards.push({ h: h, g: g });
+    }
+    body.appendChild(grid);
+    var live = el("p", "sr-only");
+    live.setAttribute("aria-live", "polite");
+    live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)";
+    body.appendChild(live);
+
+    var acts = el("div", "pad-acts");
+    var know = el("a", "pad-cta", d.knowText || "我認識!");
+    know.target = "_blank"; know.rel = "noopener";
+    var again = el("button", "pad-again", d.againText || "換一批");
+    again.type = "button";
+    acts.appendChild(know); acts.appendChild(again);
+
+    var base = (typeof SITE !== "undefined" && SITE.SITE_BASE) || location.href.replace(/[^/]*$/, "");
+    function fill(list) {
+      list.forEach(function (p, i) { cards[i].h.textContent = p.name; cards[i].g.textContent = p.group; });
+      var names = list.map(function (p) { return p.name; }).join("、");
+      live.textContent = "抽到:" + names;
+      var msg = String(d.shareText || "嗨!雲榮鑽石分會正在找「{items}」的專業夥伴,我第一個就想到你!每週例會歡迎來參訪:{url}")
+        .replace(/\{items\}/g, names).replace(/\{url\}/g, base + (d.shareLink || "visitor.html"));
+      know.href = "https://line.me/R/share?text=" + encodeURIComponent(msg);
+    }
+    function reveal() {
+      if (reduce) { grid.classList.add("pad-flip"); return; }
+      // 等發牌動畫跑到一半再翻,看起來像「發下來 → 一張張翻開」
+      setTimeout(function () { grid.classList.add("pad-flip"); }, 520);
+    }
+    fill(next());
+    reveal();
+
+    var busy = false;
+    again.addEventListener("click", function () {
+      if (busy) return;
+      if (reduce) { fill(next()); return; }
+      busy = true; again.disabled = true;
+      grid.classList.remove("pad-flip");          // 依序翻回背面
+      setTimeout(function () {
+        fill(next());
+        grid.classList.add("pad-flip");           // 換好內容再依序翻開
+        setTimeout(function () { busy = false; again.disabled = false; }, 620 + n * 150);
+      }, 620 + n * 150);
+    });
+    know.addEventListener("click", function () { setTimeout(function () { dlg.close(); }, 0); });
+    return { acts: acts, current: function () { return current; } };
+  }
+
   function build() {
     if (typeof HTMLDialogElement === "undefined") return null;   // 極舊瀏覽器:不顯示就好
 
@@ -98,8 +185,6 @@
       ".pad-cta{display:block;text-align:center;padding:12px 16px;border-radius:999px;background:#C8102E;color:#fff;" +
       "font-weight:700;font-size:16px;text-decoration:none}" +
       ".pad-cta:hover{background:#A50D26}" +
-      ".pad-skip{display:block;margin:12px auto 0;border:0;background:none;color:#6E727E;font-size:13.5px;cursor:pointer;" +
-      "text-decoration:underline;text-underline-offset:3px;font-family:inherit}" +
       /* 專業別清單版:電腦版加寬成多欄,手機版單欄捲動;按鈕固定在底部,捲到哪都按得到 */
       ".pad-wide{width:min(920px,calc(100vw - 32px))}" +
       ".pad-wide .pad-body{padding:26px 28px 0}" +
@@ -116,10 +201,49 @@
       ".pad-wide .pad-cta{max-width:360px;margin:0 auto}" +
       "@media (max-width:560px){.pad-wide .pad-body{padding:22px 16px 0}.pad-wide .pad-t{margin:0 40px 6px 0;text-align:left}" +
       ".pad-wide .pad-p{text-align:left}.pad-kick{margin-left:0}.pad-cat{padding:10px 12px 9px;margin-bottom:10px}.pad-cat ul{gap:5px}.pad-cat li{font-size:13.5px;padding:3px 9px}}";
+
+    /* 抽卡版(mode:"draw"):三張卡先發牌、再依序翻面;「換一批」翻回背面換內容再翻開 */
+    style.textContent +=
+      ".pad-draw{width:min(600px,calc(100vw - 32px))}" +
+      ".pad-draw .pad-body{padding:24px 24px 0;text-align:center}" +
+      ".pad-draw .pad-t{margin:0 30px 6px;font-size:clamp(21px,3.2vw,26px)}" +
+      ".pad-draw .pad-p{margin:0 0 18px}" +
+      ".pad-deck{display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:clamp(8px,2vw,16px);margin:0 auto;max-width:520px}" +
+      ".pad-card{perspective:900px;aspect-ratio:3/4;animation:pad-deal .5s cubic-bezier(.2,.8,.3,1.2) both;animation-delay:calc(var(--i)*110ms)}" +
+      "@keyframes pad-deal{from{opacity:0;transform:translateY(-60px) rotate(calc((var(--i) - 1)*-12deg)) scale(.6)}to{opacity:1;transform:none}}" +
+      ".pad-card-in{position:relative;width:100%;height:100%;transform-style:preserve-3d;" +
+      "transition:transform .62s cubic-bezier(.3,.7,.2,1.15);transition-delay:calc(var(--i)*150ms)}" +
+      ".pad-flip .pad-card-in{transform:rotateY(180deg)}" +
+      ".pad-back,.pad-front{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;-webkit-backface-visibility:hidden;" +
+      "display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 8px}" +
+      ".pad-back{background:radial-gradient(circle at 30% 20%,#E8324F,#C8102E 45%,#7C0A1D);color:#fff;" +
+      "box-shadow:0 8px 20px -8px rgba(124,10,29,.6),inset 0 0 0 3px rgba(255,255,255,.25),inset 0 0 0 7px #C8102E,inset 0 0 0 8px rgba(255,255,255,.35)}" +
+      ".pad-back b{font-size:clamp(30px,7vw,44px);line-height:1;text-shadow:0 2px 6px rgba(0,0,0,.3)}" +
+      ".pad-back small{margin-top:8px;font-size:11px;letter-spacing:.18em;opacity:.85}" +
+      ".pad-front{transform:rotateY(180deg);background:linear-gradient(170deg,#fff,#FDF3F5);border:2px solid #F3C4CD;" +
+      "box-shadow:0 10px 24px -10px rgba(200,16,46,.45)}" +
+      ".pad-front h3{margin:0;font-size:clamp(15px,3.6vw,19px);font-weight:800;line-height:1.35;color:#1B1C22;word-break:break-word}" +
+      ".pad-front small{margin-top:8px;padding:2px 8px;border-radius:999px;background:#C8102E;color:#fff;font-size:clamp(10.5px,2.4vw,12px);font-weight:700}" +
+      ".pad-front::before{content:'';position:absolute;inset:0;border-radius:12px;pointer-events:none;" +
+      "background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.85) 48%,transparent 66%);background-size:250% 100%;background-position:150% 0;opacity:0}" +
+      ".pad-flip .pad-front::before{animation:pad-shine .9s ease-out both;animation-delay:calc(var(--i)*150ms + .45s)}" +
+      "@keyframes pad-shine{0%{opacity:1;background-position:150% 0}100%{opacity:0;background-position:-60% 0}}" +
+      ".pad-acts{display:flex;gap:10px;justify-content:center;max-width:420px;margin:0 auto}" +
+      ".pad-acts .pad-cta{flex:1.4;margin:0;background:#06C755}" +
+      ".pad-acts .pad-cta:hover{background:#05A847}" +
+      ".pad-again{flex:1;border:2px solid #C8102E;border-radius:999px;background:#fff;color:#C8102E;font-weight:700;font-size:16px;line-height:1;font-family:inherit;cursor:pointer;padding:10px 12px}" +
+      ".pad-again:hover{background:#FDF3F5}.pad-again:disabled{opacity:.5;cursor:default}" +
+      ".pad-draw .pad-foot{position:static;background:none;padding:18px 0 20px}" +
+      ".pad-self{display:inline-block;margin-top:14px;color:#C8102E;font-size:14px;font-weight:700;text-decoration:none}" +
+      "@media (max-width:420px){.pad-draw .pad-body{padding:20px 14px 0}.pad-acts .pad-cta,.pad-again{font-size:15px}}" +
+      "@media (prefers-reduced-motion:reduce){.pad-card,.pad-flip .pad-front::before{animation:none}.pad-card-in{transition:none}}";
     document.head.appendChild(style);
 
     var cats = categories();
-    var dlg = el("dialog", cats.length ? "pad pad-wide" : "pad");
+    var pool = [];
+    cats.forEach(function (c) { c.items.forEach(function (it) { pool.push({ name: it, group: c.title || "" }); }); });
+    var drawMode = cfg.mode === "draw" && pool.length > 0;
+    var dlg = el("dialog", drawMode ? "pad pad-draw" : cats.length ? "pad pad-wide" : "pad");
     dlg.setAttribute("aria-labelledby", "pad-title");
 
     var close = el("button", "pad-x", "×");
@@ -153,7 +277,9 @@
     body.appendChild(title);
     var total = cats.reduce(function (n, c) { return n + c.items.length; }, 0);
     if (cfg.text) body.appendChild(el("p", "pad-p", String(cfg.text).replace(/\{count\}/g, total)));
-    if (cats.length) {
+    if (drawMode) {
+      var drawUI = buildDraw(body, pool, dlg);
+    } else if (cats.length) {
       var grid = el("div", "pad-cats");
       cats.forEach(function (c) {
         var box = el("section", "pad-cat");
@@ -167,20 +293,24 @@
     }
     var foot = el("div", "pad-foot");
     body.appendChild(foot);
-    if (cfg.link && cfg.linkText) {
+    if (drawMode) {
+      foot.appendChild(drawUI.acts);
+      if (cfg.link && cfg.linkText) {
+        var self = el("a", "pad-self", cfg.linkText);
+        self.href = cfg.link;
+        self.addEventListener("click", function () { dlg.close(); });
+        foot.appendChild(self);
+      }
+    } else if (cfg.link && cfg.linkText) {
       var cta = el("a", "pad-cta", cfg.linkText);
       cta.href = cfg.link;
       if (/^https?:/i.test(cfg.link)) { cta.target = "_blank"; cta.rel = "noopener"; }
       cta.addEventListener("click", function () { dlg.close(); });
       foot.appendChild(cta);
     }
-    var skip = el("button", "pad-skip", freq === "daily" ? "今天不再顯示" : "不再顯示");
-    skip.type = "button";
-    foot.appendChild(skip);
     dlg.appendChild(body);
 
     close.addEventListener("click", function () { dlg.close(); });
-    skip.addEventListener("click", function () { dlg.close(); });
     // 點遮罩(對話框外)也關閉
     dlg.addEventListener("click", function (e) {
       if (e.target !== dlg) return;
