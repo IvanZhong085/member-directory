@@ -51,7 +51,12 @@ try {
     await page.locator("#app .group-card, #app a").first().waitFor();
     assert.equal(await dialog(page).count(), 0, "load 前不應已建出廣告");
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
-    assert.ok(await page.getByRole("dialog", { name: /參訪/ }).isVisible(), "對話框要有可朗讀的標題");
+    assert.ok(await page.getByRole("dialog", { name: /專業別/ }).isVisible(), "對話框要有可朗讀的標題");
+    // 專業別清單:設定裡每一項都要出現,且按鈕在畫面內(不用捲到底才看得到)
+    const cfgItems = await page.evaluate(() => SITE.POPUP_AD.categories.flatMap(c => c.items));
+    assert.deepEqual(await page.locator("dialog.pad .pad-cat li").allTextContents(), cfgItems);
+    const ctaBox = await page.locator("dialog.pad .pad-cta").boundingBox();
+    assert.ok(ctaBox.y + ctaBox.height <= 860, "電腦版報名按鈕要在畫面內");
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "關閉廣告",
       "打開時焦點應在關閉鈕,不在廣告連結");
     await page.screenshot({ path: join(out, "desktop.png") });
@@ -76,6 +81,9 @@ try {
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
     const box = await dialog(page).boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 375 && box.y >= 0 && box.y + box.height <= 667, "手機上要完整在畫面內");
+    const cta = await page.locator("dialog.pad .pad-cta").boundingBox();
+    assert.ok(cta.y >= 0 && cta.y + cta.height <= 667, "手機上報名按鈕不用捲動就看得到(固定在底部)");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375, "不能出現橫向捲動");
     await page.screenshot({ path: join(out, "mobile.png") });
     await page.mouse.click(5, 5);
     await dialog(page).waitFor({ state: "detached" });
