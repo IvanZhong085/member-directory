@@ -50,6 +50,13 @@ test("名字出現在 title、h1、description,內容是伺服器端 HTML", () =
   assert.doesNotMatch(p1, /\u000B/);
 });
 
+test("頁面照片用 WebP 縮圖(有的話),og:image / JSON-LD 仍用原圖", () => {
+  assert.match(p1, /<img class="photo" src="\.\.\/images\/z_m1\.jpg"/, "沒有縮圖時退回原圖");
+  const withThumb = build(groups, { hasThumb: rel => rel === "t/z_m1-m.webp" }).files.get("z_m1.html");
+  assert.match(withThumb, /<img class="photo" src="\.\.\/images\/t\/z_m1-m\.webp"/);
+  assert.match(withThumb, new RegExp(`<meta property="og:image" content="${SITE.SITE_BASE}images/z_m1\\.jpg">`));
+});
+
 test("JSON-LD 是合法的 schema.org Person,且不會被 </script> 截斷", () => {
   const blocks = [...p2.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(x => JSON.parse(x[1]));
   assert.equal(blocks.length, 2);

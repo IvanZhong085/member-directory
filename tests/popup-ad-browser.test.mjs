@@ -80,10 +80,14 @@ try {
     await page.reload();
     await page.waitForTimeout(2200);
     assert.equal(await dialog(page).count(), 0, "同一天第二次開不應再出現");
-    // ?ad 強制顯示;點「今天不再顯示」關閉
+    // ?ad-campaign 之類的參數不能被當成 ?ad
+    await page.goto(base + "/index.html?ad-campaign=x");
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 0, "?ad-campaign 不應強制顯示");
+    // ?ad 強制顯示;點「不再顯示」關閉
     await page.goto(base + "/index.html?ad");
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
-    await page.getByRole("button", { name: "今天不再顯示" }).click();
+    await page.getByRole("button", { name: "不再顯示", exact: true }).click();
     await dialog(page).waitFor({ state: "detached" });
     assert.deepEqual(errors, []);
     await context.close();
@@ -124,7 +128,22 @@ try {
     await context.close();
   }
 
-  // 4. 關閉/檔期外/?noad:不建 DOM、不下載圖片
+  // 4. 分享的個人連結、分組連結(含 Google 個人頁「在名錄中查看」按鈕)不能被廣告擋住
+  popupOverride = null;
+  for (const hash of ["#/member/g1_m1", "#/group/g1"]) {
+    const { context, page, errors } = await fresh({ width: 390, height: 844 });
+    await page.goto(base + "/index.html" + hash);
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 0, hash + " 不應出現廣告");
+    // 之後回到首頁仍會看到(因為還沒看過)
+    await page.goto(base + "/index.html");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 5. 關閉/檔期外/?noad:不建 DOM、不下載圖片
   for (const [label, cfg, query] of [
     ["enabled:false", { enabled: false, image: "og-image.png", title: "x" }, ""],
     ["檔期已過", { enabled: true, endDate: "2000-01-01", image: "og-image.png", title: "x", delayMs: 0 }, ""],
