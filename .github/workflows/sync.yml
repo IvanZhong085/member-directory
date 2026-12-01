@@ -1,5 +1,5 @@
 # data/ 底下的分組檔一有變動就自動:
-#   內嵌照片轉實體檔 → 由 data/ 合併出 data.js → 重建成員分享頁 → 更新名冊 roster.csv
+#   內嵌照片轉實體檔 → 產生照片縮圖 → 由 data/ 合併出 data.js → 重建成員分享頁 → 更新名冊 roster.csv
 # 由 GITHUB_TOKEN 提交,不會觸發其他 workflow(GitHub 預設防迴圈)。
 #
 # ⚠ 這個 workflow 是前台更新的必經之路:data.js 是它產生的產出物,它失敗前台就不會更新。
@@ -10,7 +10,7 @@ name: 同步網站資料
 on:
   push:
     branches: [main]
-    paths: ['data/**']
+    paths: ['data/**', 'images/**']
   workflow_dispatch:
 
 permissions:
@@ -35,6 +35,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 縮圖工具(tools/build-thumbs.mjs)要用 sharp。裝在暫存目錄,不在 repo 留 package.json。
+      - name: 安裝縮圖工具
+        run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/sharp" sharp@0.33.5
+
       - name: 產生產出物並提交（推送被拒就重抓 main 重算再試）
         run: |
           set -euo pipefail
@@ -43,6 +47,7 @@ jobs:
 
           generate() {
             node tools/extract-inline-photos.mjs
+            SHARP_DIR="$RUNNER_TEMP/sharp/node_modules" node tools/build-thumbs.mjs   # 必須在 extract 之後:內嵌照片轉出的檔案也要有縮圖
             node tools/build-data.mjs
             node tools/stamp-member-count.mjs   # 必須在 stamp-data-version 之前:它會改到 visitor.html
             node tools/stamp-data-version.mjs   # 必須在 build-data 之後:要對最終的 data.js 取雜湊

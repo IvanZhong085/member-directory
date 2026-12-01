@@ -79,6 +79,23 @@
   function imgSrc(image){
     return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image);
   }
+  /* 縮圖(tools/build-thumbs.mjs 產生):s=96px 頭像、m=480px 成員卡、l=800px 內頁大圖。
+     原圖動輒 100KB 以上,拿來畫 30px 頭像是首頁慢的主因。內嵌 data: 照片沒有縮圖,用原值;
+     縮圖還沒產生(或被刪)時,下面的 error 後備會改載原圖。 */
+  function thumbSrc(image, size){
+    if(/^data:image\//.test(image) || !/\.(jpe?g|png|webp)$/i.test(image)) return imgSrc(image);
+    return "images/t/" + encodeURIComponent(image.replace(/\.[^.]+$/, "") + "-" + size + ".webp");
+  }
+  function thumbImg(image, size, attrs){
+    const full = imgSrc(image), src = thumbSrc(image, size);
+    return `<img src="${esc(src)}"${src !== full ? ` data-full="${esc(full)}"` : ""} ${attrs}>`;
+  }
+  document.addEventListener("error", e => {
+    const t = e.target;
+    if(t && t.tagName === "IMG" && t.dataset.full && t.getAttribute("src") !== t.dataset.full){
+      t.src = t.dataset.full;
+    }
+  }, true);
   /* 招募席次:後台填表時難免留下空白列或同一席打兩次,顯示前先清一次;
      順序照後台輸入的,組長排的先後就是他們最想先找到的專業。 */
   function recruitList(g){
@@ -140,7 +157,7 @@
   function photoCard(m){
     if(m.image){
       return `<div class="member-photo-wrap">
-        <img class="member-photo" src="${esc(imgSrc(m.image))}" alt="${esc(m.name)} 的照片" loading="lazy">
+        ${thumbImg(m.image, "m", `class="member-photo" alt="${esc(m.name)} 的照片" loading="lazy" decoding="async"`)}
         <span class="member-num-tag">No.${esc(m.number)}</span>
       </div>`;
     }
@@ -317,7 +334,7 @@
       /* 席次數只放純文字:組卡本身是 <a>,裡面不能再包連結;想看是哪些席次點進群組頁 */
       const seats = recruitList(g).length;
       const stack = withPhoto.map(m =>
-        `<img src="${esc(imgSrc(m.image))}" alt="" loading="lazy">`
+        thumbImg(m.image, "s", `alt="" loading="lazy" decoding="async" width="30" height="30"`)
       ).join("") + (rest > 0 ? `<span class="avatar-more">+${rest}</span>` : "");
       /* 卡片不另設 aria-label:語音控制的人是對著看得到的字下指令的,自訂念名一旦
          與可見文字對不上(WCAG 2.5.3),唸「點 A1」就點不到。卡片內文本來就完整。 */
@@ -406,7 +423,7 @@
     const next = g.members[m._idx + 1] || null;
 
     const photo = m.image
-      ? `<div class="detail-photo-wrap"><img class="detail-photo" src="${esc(imgSrc(m.image))}" alt="${esc(m.name)} 的照片"></div>`
+      ? `<div class="detail-photo-wrap">${thumbImg(m.image, "l", `class="detail-photo" alt="${esc(m.name)} 的照片" fetchpriority="high"`)}</div>`
       : `<div class="detail-photo-wrap"><div class="detail-photo-none">${I.camera}<span>照片待補</span></div></div>`;
 
     /* 「我有…／我要…／所屬公司／主要營業項目」有資料才出卡:一排虛線「待補充」對訪客
@@ -420,7 +437,7 @@
     function navCard(target, isNext){
       if(!target) return `<div class="dnav empty" aria-hidden="true"></div>`;
       const ph = target.image
-        ? `<img class="dnav-photo" src="${esc(imgSrc(target.image))}" alt="" loading="lazy">`
+        ? thumbImg(target.image, "s", `class="dnav-photo" alt="" loading="lazy" decoding="async"`)
         : `<span class="dnav-photo"></span>`;
       return `
         <a class="dnav ${isNext ? "next" : ""}" href="#/member/${encodeURIComponent(target.id)}">
