@@ -220,6 +220,39 @@ try {
   await page.waitForFunction(() => document.getElementById("public-status").dataset.state === "ready");
   assert.equal(await page.locator(".n").count(), count, "圖表直接使用主資料，不受舊補充檔影響");
   assert.equal(await page.locator(".position").nth(1).innerText(), fixture[0].members[1].companyPosition);
+
+  // 人數與招募項目持續增加時，內部兩張都必須自動收行距／縮字，在畫面放大後的樣子下也不能壓進品牌帶。
+  // 2026-11 招募項目變多後，原本「量完才放大、容許 2px」的作法在 CI 字型下整排被推出版面。
+  await page.unroute("**/data.js?*");
+  for (const extra of [0, 2, 5, 8]) {
+    const grown = structuredClone(groups);
+    let serial = 0;
+    grown.forEach((g, i) => {
+      g.recruiting = [...(g.recruiting || []), "  前後空白招募  "];
+      for (let j = 0; j < extra; j++) {
+        if ((i + j) % 2) g.members.push({ name: "測試員" + serial++, title: "測試用專業別名稱" + j });
+        else g.recruiting.push("新增招募項目" + j);
+      }
+    });
+    await page.route("**/data.js?*", route => route.fulfill({
+      contentType: "application/javascript", body: "const GROUPS = " + JSON.stringify(grown) + ";"
+    }));
+    for (const internal of [1, 2]) {
+      await page.setViewportSize({ width: 1400, height: 950 });
+      await ready("?page=" + internal);
+      if (extra === 0) assert.ok(await page.getByText("前後空白招募", { exact: true }).count(), "招募項目要去掉前後空白");
+      for (const width of [1000, 1180, 1253, 1400, 1517, 1900]) {
+        await page.setViewportSize({ width, height: 950 });
+        await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+        const over = await page.evaluate(() => {
+          const bottom = document.querySelector(".grid").getBoundingClientRect().bottom;
+          return Math.max(...[...document.querySelectorAll(".g")].map(g => g.getBoundingClientRect().bottom)) - bottom;
+        });
+        assert.ok(over <= 0.5, `內部第 ${internal} 張每組多 ${extra} 筆、視窗 ${width}px 不可溢出：${over.toFixed(2)}px`);
+      }
+    }
+    await page.unroute("**/data.js?*");
+  }
   assert.deepEqual(errors, [], "頁面不得發生 JavaScript 錯誤");
   console.log(`groups-browser: PASS (${groups.length} 組 ${count} 人；雙模式、JPG、PDF、手機、長公司名、更正姓名、單一主資料)`);
   console.log(`預覽目錄: ${out}`);
