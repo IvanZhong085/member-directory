@@ -1,6 +1,7 @@
 /* 開站彈出廣告 — 內容全部讀 site-config.js 的 SITE.POPUP_AD,這支檔案不用動。
    設計原則(效能優先):
-   • 以 defer 載入、等頁面 load 完再延遲顯示,不擋名錄的首次繪製。
+   • 以 defer 載入,HTML 解析完就立刻顯示——不等成員照片下載完(window load),
+     照片多、手機網路慢時 load 會拖好幾秒,廣告就跟著晚出現。
    • 沒啟用、不在檔期、今天已看過 → 什麼都不建,零 DOM、零圖片下載。
    • 圖片只在真的要彈出時才下載。
    • 用原生 <dialog>:Esc 關閉、焦點鎖定、螢幕閱讀器朗讀都由瀏覽器處理。 */
@@ -45,6 +46,31 @@
     return n;
   }
 
+  /* 專業別清單的來源:
+     • categories: "groups" → 直接讀名錄 data.js 各組的「招募項目」(產業小組圖用的同一份),
+       後台改了招募項目、自動同步後,廣告就跟著變,不用再手動對一次。
+     • categories: [ {title, items}, ... ] → 手寫清單(特殊檔期用)。 */
+  function clean(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (x) {
+      var t = String(x == null ? "" : x).trim();
+      if (t && out.indexOf(t) < 0) out.push(t);
+    });
+    return out;
+  }
+  function categories() {
+    var src = cfg.categories;
+    if (src === "groups") {
+      if (typeof GROUPS === "undefined" || !Array.isArray(GROUPS)) return [];
+      src = GROUPS.map(function (g) {
+        return { title: [g.code, g.name].filter(Boolean).join(" "), items: g.recruiting };
+      });
+    }
+    if (!Array.isArray(src)) return [];
+    return src.map(function (c) { return { title: c && c.title, items: clean(c && c.items) }; })
+      .filter(function (c) { return c.items.length; });
+  }
+
   function build() {
     if (typeof HTMLDialogElement === "undefined") return null;   // 極舊瀏覽器:不顯示就好
 
@@ -87,7 +113,7 @@
       ".pad-wide .pad-p{text-align:left}.pad-kick{margin-left:0}.pad-cat{padding:10px 12px 9px;margin-bottom:10px}.pad-cat ul{gap:5px}.pad-cat li{font-size:13.5px;padding:3px 9px}}";
     document.head.appendChild(style);
 
-    var cats = Array.isArray(cfg.categories) ? cfg.categories.filter(function (c) { return c && c.items && c.items.length; }) : [];
+    var cats = categories();
     var dlg = el("dialog", cats.length ? "pad pad-wide" : "pad");
     dlg.setAttribute("aria-labelledby", "pad-title");
 
@@ -120,7 +146,8 @@
     var title = el("h2", "pad-t", cfg.title || "");
     title.id = "pad-title";
     body.appendChild(title);
-    if (cfg.text) body.appendChild(el("p", "pad-p", cfg.text));
+    var total = cats.reduce(function (n, c) { return n + c.items.length; }, 0);
+    if (cfg.text) body.appendChild(el("p", "pad-p", String(cfg.text).replace(/\{count\}/g, total)));
     if (cats.length) {
       var grid = el("div", "pad-cats");
       cats.forEach(function (c) {
@@ -174,8 +201,7 @@
     markSeen();
   }
 
-  var delay = typeof cfg.delayMs === "number" ? cfg.delayMs : 1200;
-  function schedule() { setTimeout(show, delay); }
-  if (document.readyState === "complete") schedule();
-  else window.addEventListener("load", schedule, { once: true });
+  // defer 腳本執行時 HTML 已解析完、名錄也已畫出,直接顯示;delayMs 只在想刻意晚一點時才設
+  var delay = typeof cfg.delayMs === "number" ? cfg.delayMs : 0;
+  if (delay > 0) setTimeout(show, delay); else show();
 })();

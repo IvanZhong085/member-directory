@@ -44,16 +44,31 @@ async function fresh(viewport = { width: 1280, height: 860 }) {
 const dialog = page => page.locator("dialog.pad");
 
 try {
-  // 1. 預設設定:名錄先顯示,廣告延遲後才跳出;Esc 關閉;同一天重整不再出現
+  // 1. 預設設定:一打開就出現,不等成員照片下載完;Esc 關閉;同一天重整不再出現
   {
     const { context, page, errors } = await fresh();
-    await page.goto(base + "/index.html");
-    await page.locator("#app .group-card, #app a").first().waitFor();
-    assert.equal(await dialog(page).count(), 0, "load 前不應已建出廣告");
-    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    // 模擬手機慢網路:圖片一律卡住不回。廣告不能等圖片,也不能有固定延遲——
+    // HTML 解析完(DOMContentLoaded)後就要馬上出現。
+    let releaseImages;
+    const imagesHeld = new Promise(r => { releaseImages = r; });
+    await page.route(/\.(jpe?g|png|webp|svg)(\?|$)/, async route => { await imagesHeld; route.continue().catch(() => {}); });
+    await page.addInitScript(() => {
+      new MutationObserver((_, obs) => {
+        if (document.querySelector("dialog.pad[open]")) { window.__adShownAt = performance.now(); obs.disconnect(); }
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    await page.goto(base + "/index.html", { waitUntil: "commit" });
+    await dialog(page).waitFor({ state: "visible", timeout: 3000 });
+    const lag = await page.evaluate(() =>
+      window.__adShownAt - performance.getEntriesByType("navigation")[0].domContentLoadedEventStart);
+    assert.ok(lag < 150, `廣告要在 HTML 解析完就立刻出現(實際晚了 ${Math.round(lag)}ms)`);
+    releaseImages();
     assert.ok(await page.getByRole("dialog", { name: /專業別/ }).isVisible(), "對話框要有可朗讀的標題");
     // 專業別清單:設定裡每一項都要出現,且按鈕在畫面內(不用捲到底才看得到)
-    const cfgItems = await page.evaluate(() => SITE.POPUP_AD.categories.flatMap(c => c.items));
+    const cfgItems = await page.evaluate(() => GROUPS.flatMap(g => [...new Set((g.recruiting || []).map(s => String(s).trim()).filter(Boolean))]));
+    assert.equal(await page.evaluate(() => SITE.POPUP_AD.categories), "groups", "預設要跟產業小組招募項目同步");
+    assert.ok(cfgItems.length > 0);
+    assert.match(await page.locator("dialog.pad .pad-p").textContent(), new RegExp(`以下 ${cfgItems.length} 個專業別`), "文案的數量要跟清單一致");
     assert.deepEqual(await page.locator("dialog.pad .pad-cat li").allTextContents(), cfgItems);
     const ctaBox = await page.locator("dialog.pad .pad-cta").boundingBox();
     assert.ok(ctaBox.y + ctaBox.height <= 860, "電腦版報名按鈕要在畫面內");
