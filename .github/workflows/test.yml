@@ -57,6 +57,9 @@ jobs:
       - name: 產業小組圖模式與來源測試
         run: node tests/groups-view.test.mjs
 
+      - name: 成員公開介紹頁與 sitemap 測試(搜尋引擎收錄)
+        run: node tests/member-pages.test.mjs
+
       - name: 公司資料安全合併測試
         run: node tests/company-merge.test.mjs
 

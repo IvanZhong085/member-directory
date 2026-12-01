@@ -18,7 +18,8 @@ member-site/            ← 這個資料夾的內容 = 網站根目錄
 ├─ spotlight.html / spotlight.js   夥伴聚光燈產生器（貼文文案＋分享卡）
 ├─ sharecard.js  分享工具模組（分享卡繪製、QR、vCard、文案模板）
 ├─ qrcode.js     QR code 產生函式庫（qrcode-generator，MIT 授權，離線可用）
-├─ m/            每位成員的分享預覽頁（由 tools/build-member-pages.mjs 產生）
+├─ m/            每位成員的公開介紹頁＋一覽頁（Google 可搜尋，由 tools/build-member-pages.mjs 產生）
+├─ sitemap.xml   給 Google Search Console 的網址清單（同上產生）
 ├─ roster.csv    名冊鏡像（給 Google 試算表連結，發布後自動更新）
 ├─ tools/build-member-pages.mjs    分享預覽頁產生器
 ├─ tools/extract-inline-photos.mjs 內嵌照片轉實體檔
@@ -139,15 +140,28 @@ member-site/            ← 這個資料夾的內容 = 網站根目錄
 
 每週輪播就按「下一位 →」，順序照名錄分組排列。
 
-### 分享預覽頁（m/ 資料夾）
+### 成員公開介紹頁（m/ 資料夾）與 Google 搜尋
 
-`m/成員id.html` 是給 LINE／FB 爬蟲看的小頁面（og 標籤），真人開啟會自動跳轉回名錄內頁。**名錄有增刪成員後**，在 repo 根目錄執行：
+`m/成員id.html` 是每位夥伴的**公開介紹頁**：姓名、公司、專業、服務項目、引薦對象都直接寫在 HTML 裡（不靠 JS），附 schema.org 結構化資料，所以 **Google 用夥伴名字搜得到**。LINE／FB 預覽卡、QR code、複製連結也都指向這一頁；頁面下方的「在名錄中查看」會回到名錄完整版（分享工具、存通訊錄都在那裡）。
+
+- `m/index.html`：全部夥伴一覽（依小組），首頁頁尾有連結，讓搜尋引擎找得到每一頁。
+- `sitemap.xml`：首頁＋一覽＋每位夥伴的網址清單，給 Google Search Console 提交。
+- 為什麼不能只靠首頁：首頁網址是 `index.html#/member/…`，Google 把 `#` 後面視為同一頁，90 位夥伴在它眼中只有一個網址。
+
+這些都由 `tools/build-member-pages.mjs` 產生，**發布後同步網站資料的 workflow 會自動重跑**，不用手動。要手動重建：
 
 ```
 node tools/build-member-pages.mjs
 ```
 
-會重新產生全部成員頁並清除失效頁，跟著一起發布即可。只改姓名以外的資料（服務、照片等）不重跑也能用，但預覽文字會是舊的，建議順手重跑。
+#### 讓 Google 開始收錄（設定一次，需本人操作）
+
+1. 打開 [Google Search Console](https://search.google.com/search-console) →「新增資源」→ 選**網址前置字元**，輸入 `https://ivanzhong085.github.io/member-directory/`。
+2. 驗證方式選「HTML 檔案」→ 下載那個 `googleXXXX.html` 檔，放到這個 repo 的根目錄（和 index.html 同一層）推上去，等 1 分鐘再按「驗證」。
+3. 左側「Sitemap」→ 輸入 `sitemap.xml` → 提交。
+4. 想加快某位夥伴：上方「網址審查」貼上他的 `…/m/成員id.html` →「要求建立索引」。
+
+收錄通常需要幾天到幾週；剛開始搜「姓名＋雲榮鑽石分會」或「姓名＋公司名」最容易出現，單搜常見姓名要看同名者多寡。
 
 ---
 
