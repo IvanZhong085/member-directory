@@ -46,8 +46,10 @@
             '</span><span class="sep">|</span><span class="t">' + esc(m.title) + "</span></li>";
         }
       });
+      // 後台輸入的招募項目可能帶前後空白（例如「彩盒設計　　」），會多佔寬度、造成提早換行。
       if(!external) (g.recruiting || []).forEach(function(r){
-        html += '<li class="recruit"><span class="t">' + esc(r) + "</span></li>";
+        r = String(r || "").trim();
+        if(r) html += '<li class="recruit"><span class="t">' + esc(r) + "</span></li>";
       });
       html += "</ul></section>";
     });
