@@ -40,5 +40,6 @@ git push
 | #63 可搜尋個人頁＋sitemap | `827b292b6f174b90c02bd1af2cf919dd60f81578` |
 | #62 彈出廣告（經 #66 合併） | `577bde859ea2ce88a7fdc5b306f66fdb277250f5` |
 | #67 產業小組圖溢出修正 | `20226b86ee1cbf18dd534858d0fdfcd805fa60fc` |
+| #69 彈出廣告立即顯示＋專業別同步產業小組招募項目 | `6afd253dd2bdb4714d8397ce86c480ddc0602446` |
 
 #62 的廣告也可以不用 revert：把 `site-config.js` 的 `POPUP_AD` 關掉即可停用。
