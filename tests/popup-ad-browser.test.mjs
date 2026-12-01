@@ -1,0 +1,127 @@
+// 開站彈出廣告:出現時機、關閉方式、每天一次、檔期與開關、手機寬度。
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile, mkdir } from "node:fs/promises";
+import { resolve, extname, sep, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+const pw = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
+const chromium = pw.chromium || pw.default.chromium;
+const root = fileURLToPath(new URL("../", import.meta.url));
+const out = process.env.POPUP_ARTIFACT_DIR || join(tmpdir(), "member-directory-popup-test");
+await mkdir(out, { recursive: true });
+const mime = { ".html": "text/html", ".js": "application/javascript", ".json": "application/json",
+  ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png", ".css": "text/css", ".txt": "text/plain" };
+
+// 測試可以把 site-config.js 換成指定的 POPUP_AD 設定
+let popupOverride = null;
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    const path = resolve(root, "." + decodeURIComponent(url.pathname));
+    if (!path.startsWith(resolve(root) + sep)) { res.writeHead(403).end(); return; }
+    let content = await readFile(path);
+    if (popupOverride && path.endsWith(sep + "site-config.js")) {
+      content = content.toString() + `\nSITE.POPUP_AD = ${JSON.stringify(popupOverride)};\n`;
+    }
+    res.writeHead(200, { "Content-Type": (mime[extname(path)] || "application/octet-stream") + "; charset=utf-8" });
+    res.end(content);
+  } catch { res.writeHead(404).end(); }
+});
+await new Promise(r => server.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+
+async function fresh(viewport = { width: 1280, height: 860 }) {
+  const context = await browser.newContext({ viewport, deviceScaleFactor: 1 });
+  await context.route("**/*", route =>
+    new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  return { context, page, errors };
+}
+const dialog = page => page.locator("dialog.pad");
+
+try {
+  // 1. 預設設定:名錄先顯示,廣告延遲後才跳出;Esc 關閉;同一天重整不再出現
+  {
+    const { context, page, errors } = await fresh();
+    await page.goto(base + "/index.html");
+    await page.locator("#app .group-card, #app a").first().waitFor();
+    assert.equal(await dialog(page).count(), 0, "load 前不應已建出廣告");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    assert.ok(await page.getByRole("dialog", { name: /參訪/ }).isVisible(), "對話框要有可朗讀的標題");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "關閉廣告",
+      "打開時焦點應在關閉鈕,不在廣告連結");
+    await page.screenshot({ path: join(out, "desktop.png") });
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+    await page.reload();
+    await page.waitForTimeout(2200);
+    assert.equal(await dialog(page).count(), 0, "同一天第二次開不應再出現");
+    // ?ad 強制顯示;點「今天不再顯示」關閉
+    await page.goto(base + "/index.html?ad");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    await page.getByRole("button", { name: "今天不再顯示" }).click();
+    await dialog(page).waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 2. 手機寬度:不溢出、可點遮罩關閉
+  {
+    const { context, page, errors } = await fresh({ width: 375, height: 667 });
+    await page.goto(base + "/index.html");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    const box = await dialog(page).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 375 && box.y >= 0 && box.y + box.height <= 667, "手機上要完整在畫面內");
+    await page.screenshot({ path: join(out, "mobile.png") });
+    await page.mouse.click(5, 5);
+    await dialog(page).waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 3. 圖片廣告:點「×」關閉;圖片只有在要彈出時才下載
+  {
+    popupOverride = { enabled: true, id: "img-test", image: "og-image.png", imageAlt: "測試圖", title: "圖片廣告",
+      text: "有圖片的版本", link: "https://example.com/", linkText: "看更多", delayMs: 0 };
+    const { context, page, errors } = await fresh({ width: 375, height: 667 });
+    await page.goto(base + "/index.html");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await page.locator("dialog.pad .pad-cta").getAttribute("target"), "_blank", "站外連結開新分頁");
+    await page.locator("dialog.pad img").evaluate(img => img.decode());
+    const box = await dialog(page).boundingBox();
+    assert.ok(box.y + box.height <= 667, "有圖時也不能超出手機畫面(內容可捲動)");
+    await page.screenshot({ path: join(out, "mobile-image.png") });
+    await page.getByRole("button", { name: "關閉廣告" }).click();
+    await dialog(page).waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 4. 關閉/檔期外/?noad:不建 DOM、不下載圖片
+  for (const [label, cfg, query] of [
+    ["enabled:false", { enabled: false, image: "og-image.png", title: "x" }, ""],
+    ["檔期已過", { enabled: true, endDate: "2000-01-01", image: "og-image.png", title: "x", delayMs: 0 }, ""],
+    ["檔期未到", { enabled: true, startDate: "2999-01-01", image: "og-image.png", title: "x", delayMs: 0 }, ""],
+    ["?noad", { enabled: true, image: "og-image.png", title: "x", delayMs: 0 }, "?noad"],
+  ]) {
+    popupOverride = cfg;
+    const { context, page, errors } = await fresh();
+    const imgRequests = [];
+    page.on("request", r => { if (r.url().includes("og-image.png")) imgRequests.push(r.url()); });
+    await page.goto(base + "/index.html" + query);
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 0, label + " 不應出現廣告");
+    assert.deepEqual(imgRequests, [], label + " 不應下載廣告圖片");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("✓ 開站彈出廣告測試通過;截圖在 " + out);
+} finally {
+  await browser.close();
+  server.close();
+}

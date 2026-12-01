@@ -581,6 +581,16 @@ MAX_PENDING(30) × MAX_PENDING_ENTRY_BYTES(96 KiB) = 2.88 MiB  <  MAX_DATA_BYTES
 
 執行方式都一樣：把 `tools/google-form.gs` 貼到 script.google.com 的專案，選那支函式按執行，看「執行紀錄」複製網址。`UPDATE_FORM_URL` 與 `UPDATE_FORM_ENTRIES` 兩行要等「八」部署表的第 7 步再貼，而且要到 GitHub 網頁版改這個檔 —— 後台的「發布」改不到它。
 
+### 開站彈出廣告(POPUP_AD)
+
+打開名錄首頁約 1 秒後跳出一個可關閉的廣告視窗,內容全部在 `site-config.js` 的 `POPUP_AD`:
+
+- 改標題、文字、按鈕、連結、圖片(`image` 填 `images/ad.jpg` 之類,選填)後推上去即生效。
+- 換一檔新廣告時改 `id`,看過舊廣告的人才會再看到。
+- `frequency`:`daily` 每人每天一次(預設)、`session` 每次開瀏覽器一次、`once` 只出現一次。
+- `startDate` / `endDate` 設檔期;`enabled: false` 完全關閉,不會多下載任何東西。
+- 網址加 `?ad` 強制顯示(檢查內容);加 `?noad` 暫時不跳(例如會議投影)。
+
 ### 來賓在網站上直接報名（選用）
 
 `visitor.html` 可以顯示一份 floating-label 的內嵌表單，來賓不必離開名錄網站就能報名，資料照樣進**同一張 Google 表單與來賓 CRM**。

@@ -29,5 +29,25 @@ const SITE = {
                             // 表單各題的 entry 編號(printMemberUpdateLinkConfig 會印出整段,直接貼上取代)。
                             // 有 member 才會出現「複製已帶好名字的更新連結」與催收訊息裡的逐人連結;
                             // 有 token 才會帶「連結代碼」(沒有也能用,只是舊連結再填一次時少一層保護)。
+
+  /* ── 開站彈出廣告(popup-ad.js 讀這段)──────────────────────────────
+     打開名錄首頁約 1 秒後跳出一個可關閉的視窗。改完這段推上去就生效,不用動程式。
+     • enabled:false 就完全不出現(也不會多下載任何東西)。
+     • 換一檔新廣告時記得改 id,已經看過舊廣告的人才會再看到新的。
+     • 網址加 ?ad 可強制顯示(檢查內容用);加 ?noad 可暫時關掉(例如會議投影)。 */
+  POPUP_AD: {
+    enabled: true,
+    id: "visitor-2026-12",          // 廣告代號,換內容就換一個
+    frequency: "daily",             // "daily" 每人每天一次 / "session" 每次開瀏覽器一次 / "once" 只出現一次
+    startDate: "",                  // 檔期開始(YYYY-MM-DD),留空=立即
+    endDate: "",                    // 檔期結束(含當天),留空=不限
+    delayMs: 1200,                  // 開站後幾毫秒才跳出(讓名錄先顯示)
+    image: "",                      // 選填:圖片路徑或網址,例如 "images/ad.jpg"(建議寬 840px、jpg/webp、200KB 內)
+    imageAlt: "",                   // 圖片的文字說明(給看不到圖的人)
+    title: "歡迎來雲榮鑽石分會參訪!",
+    text: "想親身體驗引薦文化、認識各行各業的專業夥伴?\n每週例會開放來賓報名,名額有限。",
+    link: "visitor.html",           // 點按鈕(或圖片)前往的網址;站外網址會開新分頁
+    linkText: "我要報名參訪 →",
+  },
 };
 if (typeof module !== "undefined") module.exports = SITE;

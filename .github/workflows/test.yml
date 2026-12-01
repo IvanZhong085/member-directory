@@ -28,6 +28,7 @@ jobs:
         run: |
           node --check admin.js
           node --check admin-logic.js
+          node --check popup-ad.js
           node --check tools/build-data.mjs
           # Worker 是 ES module,--check 需要 .mjs 副檔名
           cp worker/publish-relay.js /tmp/worker-check.mjs
@@ -83,3 +84,6 @@ jobs:
 
       - name: 驗證公司職稱管理編輯及資料重建
         run: node tests/company-admin-browser.test.mjs
+
+      - name: 驗證開站彈出廣告(時機、關閉、每天一次、檔期、手機)
+        run: node tests/popup-ad-browser.test.mjs
