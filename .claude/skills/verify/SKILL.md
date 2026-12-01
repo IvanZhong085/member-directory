@@ -15,7 +15,8 @@ python3 -m http.server 8899 --bind 127.0.0.1   # 在 repo 根目錄執行
 
 - `index.html#/member/g3_m1` — 成員內頁 + 分享列(複製連結/QR/vCard/原生分享)
 - `spotlight.html?m=<id>` — 聚光燈產生器(三種文案、AI 提示詞、4:5 與 1:1 分享卡下載)
-- `m/<id>.html` — og 預覽頁,真人開啟應跳回 `index.html#/member/<id>`
+- `m/<id>.html` — 靜態成員介紹頁(可被 Google 收錄,無 JS、不跳轉):內容直接在 HTML 裡、
+  JSON-LD 要能 `JSON.parse`、按鈕連回 `index.html#/member/<id>`、手機寬度不可橫向捲動
 
 注意事項:
 
@@ -27,7 +28,7 @@ python3 -m http.server 8899 --bind 127.0.0.1   # 在 repo 根目錄執行
 - 邊界成員:`g3_m7`(照片是 data: URL)、`g3_m1`/`g3_m4`(dataIssue 警示帶)。
 - 時間戳(`updatedAt`)驗法:編輯後從 localStorage 草稿讀該成員的 `updatedAt`,
   並確認**沒被編輯到的成員仍是空字串**——只驗「有蓋章」會漏掉全體被誤蓋的 bug。
-- 名錄增刪成員後要重跑 `node tools/build-member-pages.mjs`(m/ 頁面才會同步)。
+- 名錄增刪成員後要重跑 `node tools/build-member-pages.mjs`(m/ 頁面與 sitemap.xml 才會同步)。
 - 發布用的 Cloudflare Worker(admin 發布、瀏覽數)在本機測不到,靜默失敗屬正常。
 
 後台(admin.html)驗證:

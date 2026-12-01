@@ -18,9 +18,10 @@ member-site/            ← 這個資料夾的內容 = 網站根目錄
 ├─ spotlight.html / spotlight.js   夥伴聚光燈產生器（貼文文案＋分享卡）
 ├─ sharecard.js  分享工具模組（分享卡繪製、QR、vCard、文案模板）
 ├─ qrcode.js     QR code 產生函式庫（qrcode-generator，MIT 授權，離線可用）
-├─ m/            每位成員的分享預覽頁（由 tools/build-member-pages.mjs 產生）
+├─ m/            每位成員的獨立介紹頁（可被 Google 搜尋，由 tools/build-member-pages.mjs 產生）
+├─ sitemap.xml   網站地圖（首頁、來賓頁、全部 m/ 頁，同一支工具產生）
 ├─ roster.csv    名冊鏡像（給 Google 試算表連結，發布後自動更新）
-├─ tools/build-member-pages.mjs    分享預覽頁產生器
+├─ tools/build-member-pages.mjs    成員介紹頁＋sitemap.xml 產生器
 ├─ tools/extract-inline-photos.mjs 內嵌照片轉實體檔
 ├─ tools/build-data.mjs            data/ → data.js 合併器
 ├─ tools/build-roster.mjs          名冊鏡像產生器
@@ -139,15 +140,19 @@ member-site/            ← 這個資料夾的內容 = 網站根目錄
 
 每週輪播就按「下一位 →」，順序照名錄分組排列。
 
-### 分享預覽頁（m/ 資料夾）
+### 成員介紹頁（m/ 資料夾）與 sitemap.xml
 
-`m/成員id.html` 是給 LINE／FB 爬蟲看的小頁面（og 標籤），真人開啟會自動跳轉回名錄內頁。**名錄有增刪成員後**，在 repo 根目錄執行：
+`m/成員id.html` 是每位成員的**獨立靜態介紹頁**：姓名、專業、公司、組別、服務項目、適合引薦、照片都直接寫在 HTML 裡（不靠 JS），附 JSON-LD 與 og 標籤，**可被 Google 收錄**——在 Google 搜尋成員姓名就有機會找到這一頁；LINE／FB 分享預覽也是讀這頁。頁內有「在名錄中查看完整介紹・分享」按鈕回名錄內頁，並列出同組成員連結。
+
+同一支工具也會產生根目錄的 `sitemap.xml`（首頁、visitor.html、全部 m/ 頁）。**第一次上線後**，到 [Google Search Console](https://search.google.com/search-console) 新增網址前置字元資源 `https://ivanzhong085.github.io/member-directory/` 並提交 `sitemap.xml`，收錄會快很多（通常幾天到幾週）。
+
+發布後 GitHub Action 會自動重跑；本機開發要手動更新時，在 repo 根目錄執行：
 
 ```
 node tools/build-member-pages.mjs
 ```
 
-會重新產生全部成員頁並清除失效頁，跟著一起發布即可。只改姓名以外的資料（服務、照片等）不重跑也能用，但預覽文字會是舊的，建議順手重跑。
+會重新產生全部成員頁與 sitemap.xml，並清除失效頁。
 
 ---
 
@@ -165,13 +170,13 @@ node tools/build-member-pages.mjs
 
 「匯出 CSV」保留，用途是核對與製表，不再是「改完再灌回去」的往返流程。
 
-> ℹ️ **照片儲存**：每次發布後，GitHub Action 會在一兩分鐘內自動把內嵌照片轉成 `images/` 實體圖檔、重建 `m/` 分享預覽頁（見下一節）。Worker 升級（見 `worker/README.md` 的「升級」一節）可以讓**照片實體檔**在發布當下就完成，屬於選配加速；分享預覽頁一律由 Action 重建（唯一產生器是 `tools/build-member-pages.mjs`，後台不重生）。
+> ℹ️ **照片儲存**：每次發布後，GitHub Action 會在一兩分鐘內自動把內嵌照片轉成 `images/` 實體圖檔、重建 `m/` 成員介紹頁與 `sitemap.xml`（見下一節）。Worker 升級（見 `worker/README.md` 的「升級」一節）可以讓**照片實體檔**在發布當下就完成，屬於選配加速；分享預覽頁一律由 Action 重建（唯一產生器是 `tools/build-member-pages.mjs`，後台不重生）。
 
 ---
 
 ## 六、Google 試算表每日同步（roster.csv）
 
-網站每次發布後，GitHub Action 會自動做三件事：**內嵌照片轉實體檔、重建分享預覽頁、更新名冊鏡像 `roster.csv`**。名冊鏡像的固定網址：
+網站每次發布後，GitHub Action 會自動做三件事：**內嵌照片轉實體檔、重建成員介紹頁與 sitemap.xml、更新名冊鏡像 `roster.csv`**。名冊鏡像的固定網址：
 
 ```
 https://ivanzhong085.github.io/member-directory/roster.csv
@@ -567,7 +572,7 @@ MAX_PENDING(30) × MAX_PENDING_ENTRY_BYTES(96 KiB) = 2.88 MiB  <  MAX_DATA_BYTES
 
 這個檔是全站設定的單一來源，分兩類：
 
-**分會名稱與網址** — 前台首頁、分享卡、產業小組表、來賓頁與 `m/` 分享預覽頁都讀這一份，改名或搬家只要改這個檔。各頁 HTML 的 `<title>` 與 og 標籤因為要給爬蟲讀，仍是靜態文字，改名時需一併更新。
+**分會名稱與網址** — 前台首頁、分享卡、產業小組表、來賓頁與 `m/` 成員介紹頁都讀這一份，改名或搬家只要改這個檔。各頁 HTML 的 `<title>` 與 og 標籤因為要給爬蟲讀，仍是靜態文字，改名時需一併更新。
 
 **Google 表單與試算表的連結** — 都由 `tools/google-form.gs` 的對應函式建立，執行後把「執行紀錄」印出的網址貼回這裡。**留空不會壞掉**，只是對應的按鈕不出現：
 
