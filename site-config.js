@@ -29,21 +29,5 @@ const SITE = {
                             // 表單各題的 entry 編號(printMemberUpdateLinkConfig 會印出整段,直接貼上取代)。
                             // 有 member 才會出現「複製已帶好名字的更新連結」與催收訊息裡的逐人連結;
                             // 有 token 才會帶「連結代碼」(沒有也能用,只是舊連結再填一次時少一層保護)。
-
-  /* ── 首頁開啟時的彈出式廣告 ───────────────────────────────────────────
-     只出現在名錄首頁(index.html),不會出現在成員個人頁(m/)——Google 對「從搜尋結果
-     點進來就被彈窗擋住」的頁面會降排名,個人頁是搜尋流量的入口,所以刻意不放。
-     enabled 改 false 就整個關掉;image 填 images/ 底下的檔名或完整 https 網址,留空只顯示文字。
-     同一位訪客關掉後,隔 showAgainHours 小時才會再出現(0 = 每次開啟都出現)。 */
-  POPUP_AD: {
-    enabled: true,
-    image: "",
-    title: "歡迎來雲榮鑽石分會參訪",
-    text: "每週例會開放來賓參加,現場認識各行各業的專業夥伴,一起交換引薦。",
-    ctaText: "我要報名參訪",
-    ctaUrl: "visitor.html",
-    delayMs: 1500,
-    showAgainHours: 24,
-  },
 };
 if (typeof module !== "undefined") module.exports = SITE;
