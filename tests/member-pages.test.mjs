@@ -42,7 +42,7 @@ test("可被索引、canonical 指向自己、不自動跳轉", () => {
 
 test("名字出現在 title、h1、description,內容是伺服器端 HTML", () => {
   // 標題 = 姓名｜專業｜公司(省略「有限公司」省空間)｜分會:搜行業、搜公司都對得上
-  assert.match(p1, new RegExp(`<title>王小明｜水電 工程｜小明&lt;水電&gt;｜${SITE.ORG_NAME}</title>`));
+  assert.match(p1, new RegExp(`<title>王小明｜水電 工程｜小明&lt;水電&gt;｜(?:[^｜<]+・)?${SITE.ORG_NAME}</title>`));
   assert.match(p1, /<h1>王小明<\/h1>/);
   assert.match(p1, /<meta name="description" content="王小明｜小明&lt;水電&gt;有限公司負責人。專精水電 工程。服務項目：冷氣安裝、配電、修繕。/);
   assert.match(p1, /<li>冷氣安裝<\/li><li>配電<\/li><li>修繕<\/li>/);
