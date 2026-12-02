@@ -2,7 +2,7 @@
    這些頁面存在的唯一理由是「讓 Google 用名字搜得到夥伴」,所以鎖住會讓它失效的回歸:
    noindex、canonical 指向 # 網址、自動跳轉、名字沒出現在 title/h1、JSON-LD 壞掉、sitemap 漏人。 */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "../tools/build-member-pages.mjs";
@@ -25,9 +25,9 @@ const groups = [{
 const { files, sitemap, count } = build(groups);
 const p1 = files.get("z_m1.html"), p2 = files.get("z_m2.html");
 
-test("每位成員一頁 + 一覽頁", () => {
+test("每位成員一頁 + 每組一頁 + 一覽頁", () => {
   assert.equal(count, 2);
-  assert.deepEqual([...files.keys()].sort(), ["index.html", "z_m1.html", "z_m2.html"]);
+  assert.deepEqual([...files.keys()].sort(), ["g/Z9.html", "index.html", "z_m1.html", "z_m2.html"]);
 });
 
 test("可被索引、canonical 指向自己、不自動跳轉", () => {
@@ -41,9 +41,10 @@ test("可被索引、canonical 指向自己、不自動跳轉", () => {
 });
 
 test("名字出現在 title、h1、description,內容是伺服器端 HTML", () => {
-  assert.match(p1, /<title>王小明｜小明&lt;水電&gt;有限公司｜/);
+  // 標題 = 姓名｜專業｜公司(省略「有限公司」省空間)｜分會:搜行業、搜公司都對得上
+  assert.match(p1, new RegExp(`<title>王小明｜水電 工程｜小明&lt;水電&gt;｜${SITE.ORG_NAME}</title>`));
   assert.match(p1, /<h1>王小明<\/h1>/);
-  assert.match(p1, /<meta name="description" content="王小明（/);
+  assert.match(p1, /<meta name="description" content="王小明｜小明&lt;水電&gt;有限公司負責人。專精水電 工程。服務項目：冷氣安裝、配電、修繕。/);
   assert.match(p1, /<li>冷氣安裝<\/li><li>配電<\/li><li>修繕<\/li>/);
   assert.match(p1, /資料正在向本人確認中/);
   assert.match(p1, /<span class="badge">組長<\/span>/);
@@ -57,19 +58,68 @@ test("頁面照片用 WebP 縮圖(有的話),og:image / JSON-LD 仍用原圖", (
   assert.match(withThumb, new RegExp(`<meta property="og:image" content="${SITE.SITE_BASE}images/z_m1\\.jpg">`));
 });
 
-test("JSON-LD 是合法的 schema.org Person,且不會被 </script> 截斷", () => {
-  const blocks = [...p2.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(x => JSON.parse(x[1]));
-  assert.equal(blocks.length, 2);
-  assert.equal(blocks[0]["@type"], "Person");
-  assert.equal(blocks[0].name, "李</script>四");
-  assert.equal(blocks[0].image, undefined, "內嵌 data: 照片不能當 schema image");
-  const ld1 = JSON.parse(p1.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+const graph = html => {
+  const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(x => JSON.parse(x[1]));
+  assert.equal(blocks.length, 1, "一頁一個 @graph");
+  const nodes = blocks[0]["@graph"];
+  const byType = t => nodes.find(n => n["@type"] === t);
+  // 所有 {"@id": …} 參照都要指得到同一頁的節點(Google 只在同頁內合併)
+  const ids = new Set(nodes.map(n => n["@id"]));
+  const refs = JSON.stringify(nodes).match(/\{"@id":"[^"]+"\}/g) || [];
+  for(const r of refs) assert.ok(ids.has(JSON.parse(r)["@id"]), "懸空的 @id 參照:" + r);
+  return { nodes, byType };
+};
+
+test("JSON-LD:ProfilePage → Person,且不會被 </script> 截斷", () => {
+  const g2 = graph(p2);
+  const person2 = g2.byType("Person");
+  assert.equal(person2.name, "李</script>四");
+  assert.equal(person2.image, undefined, "內嵌 data: 照片不能當 schema image");
+  const { byType } = graph(p1);
+  const page = byType("ProfilePage"), ld1 = byType("Person");
+  assert.equal(page["@id"], SITE.SITE_BASE + "m/z_m1.html");
+  assert.equal(page.mainEntity["@id"], ld1["@id"]);
+  assert.equal(page.dateModified, "2026-11-02");
   assert.equal(ld1.worksFor.name, "小明<水電>有限公司");
   assert.equal(ld1.worksFor.url, "https://example.com/?a=1&b=2");
   assert.equal(ld1.jobTitle, "負責人");
+  assert.equal(ld1.hasOccupation.name, "水電 工程");
   assert.equal(ld1.image, SITE.SITE_BASE + "images/z_m1.jpg");
-  assert.equal(ld1.memberOf.name, SITE.ORG_NAME);
+  assert.equal(byType("Organization").name, SITE.ORG_NAME);
+  assert.equal(ld1.memberOf["@id"], byType("Organization")["@id"]);
+  const crumbs = byType("BreadcrumbList").itemListElement;
+  assert.deepEqual(crumbs.map(c => c.item), [SITE.SITE_BASE, SITE.SITE_BASE + "m/", SITE.SITE_BASE + "m/g/Z9.html", SITE.SITE_BASE + "m/z_m1.html"]);
   assert.match(p2, /<h1>李&lt;\/script&gt;四<\/h1>/);
+});
+
+test("內部連結:同組夥伴、小組頁、一覽頁互相連得到", () => {
+  assert.match(p1, /href="z_m2\.html"/, "同組夥伴互連");
+  assert.match(p2, /href="z_m1\.html"/);
+  assert.match(p1, /href="g\/Z9\.html"/, "成員頁連到小組頁");
+  const gp = files.get("g/Z9.html");
+  assert.match(gp, /href="\.\.\/z_m1\.html"/);
+  assert.match(gp, /href="\.\.\/z_m2\.html"/);
+  assert.match(gp, new RegExp(`<link rel="canonical" href="${SITE.SITE_BASE}m/g/Z9.html">`));
+  assert.match(gp, /<h1>Z9・測試組<\/h1>/);
+  const { byType } = graph(gp);
+  assert.deepEqual(byType("CollectionPage").mainEntity.itemListElement.map(x => x.url), [SITE.SITE_BASE + "m/z_m1.html", SITE.SITE_BASE + "m/z_m2.html"]);
+  assert.match(files.get("index.html"), /href="g\/Z9\.html"/);
+});
+
+test("關於段落用完整句子寫出公司、專業、服務、適合對象", () => {
+  assert.match(p1, /<p class="about">王小明是小明&lt;水電&gt;有限公司負責人，專精水電 工程，提供冷氣安裝、配電、修繕服務，特別適合新成屋。/);
+  assert.match(p1, /的組長，/);
+});
+
+test("小組頁網址用組 id(改代號不會斷),沒有 id 才用代號;同 slug 不互蓋", () => {
+  const out = build([
+    { id: "g7", code: "A1", name: "甲", members: [{ id: "a1", name: "甲一" }] },
+    { code: "B2", name: "乙", members: [{ id: "b1", name: "乙一" }] },
+    { id: "g7", code: "C", name: "丙", members: [{ id: "c1", name: "丙一" }] },
+    { id: "g9", code: "D", name: "空組", members: [] },
+  ]).files;
+  assert.ok(out.has("g/g7.html") && out.has("g/B2.html") && out.has("g/g7-2.html"));
+  assert.ok(!out.has("g/g9.html"), "沒有成員的組不產生頁面");
 });
 
 test("頁面輕量:不載入 data.js / app.js / 外部 CSS,內嵌 data: 圖片不輸出", () => {
@@ -86,11 +136,58 @@ test("一覽頁連到每位成員", () => {
   assert.match(idx, /href="z_m2\.html"/);
 });
 
-test("sitemap 列出首頁、一覽頁與每位成員,lastmod 正確", () => {
+test("sitemap 列出首頁、一覽頁、小組頁與每位成員,lastmod 與照片正確", () => {
+  assert.match(sitemap, new RegExp(`<loc>${SITE.SITE_BASE}m/g/Z9.html</loc><lastmod>2026-11-02</lastmod>`));
+  assert.match(sitemap, /m\/z_m1\.html<\/loc><lastmod>2026-11-02<\/lastmod><image:image><image:loc>[^<]+images\/z_m1\.jpg<\/image:loc>/);
+  assert.doesNotMatch(sitemap, /data:image/);
+  assert.match(sitemap, /visitor\.html<\/loc>/);
   assert.match(sitemap, new RegExp(`<loc>${SITE.SITE_BASE}</loc>`));
   assert.match(sitemap, new RegExp(`<loc>${SITE.SITE_BASE}m/</loc>`));
   assert.match(sitemap, /m\/z_m1\.html<\/loc><lastmod>2026-11-02<\/lastmod>/);
-  assert.match(sitemap, /m\/z_m2\.html<\/loc><\/url>/);
+  assert.match(sitemap, /m\/z_m2\.html<\/loc><\/url>/, "沒有日期、沒有照片就不寫");
+});
+
+test("site-config 的 AREA 填了才出現在標題、描述與分會資料(不替個別夥伴猜地址)", () => {
+  const out = build(groups, { seo: { AREA: "雲林", ORG_ALIASES: ["BNI 測試分會"] } }).files;
+  const page = out.get("z_m1.html");
+  assert.match(page, new RegExp(`<title>[^<]*｜雲林・${SITE.ORG_NAME}</title>`));
+  assert.match(page, /<meta name="description" content="[^"]*雲林・/);
+  const org = graph(page).byType("Organization");
+  assert.deepEqual(org.alternateName, ["BNI 測試分會"]);
+  assert.equal(org.areaServed.name, "雲林");
+  assert.equal(graph(page).byType("Person").homeLocation, undefined);
+  const plain = build(groups, { seo: { AREA: "" } }).files.get("z_m1.html");
+  assert.doesNotMatch(plain, /雲林/);
+});
+
+/* 只用 schema.org 真的有、且掛在正確型別上的屬性(2026-12 對照 schemaorg-current-https.jsonld 驗過)。
+   新增屬性時先到 https://validator.schema.org 確認,再加進這張表。 */
+const SCHEMA_OK = {
+  ProfilePage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb", "mainEntity", "primaryImageOfPage", "dateModified"],
+  CollectionPage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb", "mainEntity", "dateModified"],
+  Person: ["name", "url", "description", "memberOf", "image", "jobTitle", "hasOccupation", "worksFor", "knowsAbout"],
+  Occupation: ["name", "skills"],
+  Organization: ["name", "url", "alternateName", "areaServed"],
+  AdministrativeArea: ["name"],
+  WebSite: ["url", "name", "inLanguage", "publisher"],
+  BreadcrumbList: ["itemListElement"],
+  ItemList: ["numberOfItems", "itemListElement"],
+  ListItem: ["position", "name", "item", "url"],
+  ImageObject: ["url"],
+};
+test("結構化資料只用 schema.org 合法的型別與屬性", () => {
+  const walk = (n, where) => {
+    if(Array.isArray(n)) return n.forEach(x => walk(x, where));
+    if(!n || typeof n !== "object") return;
+    if(n["@type"]){
+      const ok = SCHEMA_OK[n["@type"]];
+      assert.ok(ok, `${where}: 未驗證的型別 ${n["@type"]}`);
+      for(const k of Object.keys(n)) if(!k.startsWith("@")) assert.ok(ok.includes(k), `${where}: ${n["@type"]} 不該有 ${k}`);
+    }
+    for(const v of Object.values(n)) walk(v, where);
+  };
+  const real = build(new Function(readFileSync(join(ROOT, "data.js"), "utf8") + ";return GROUPS;")(), { seo: { AREA: "某地", ORG_ALIASES: ["x"] } }).files;
+  for(const [f, html] of [...files, ...real]) walk(graph(html).nodes, f);
 });
 
 test("不合法的 id 拒絕產生", () => {
@@ -102,6 +199,8 @@ test("repo 內的 m/ 與 sitemap.xml 跟 data.js 同步(有人改了資料沒重
   const G = new Function(readFileSync(join(ROOT, "data.js"), "utf8") + ";return GROUPS;")();
   const out = build(G);
   for(const [f, html] of out.files) assert.equal(readFileSync(join(ROOT, "m", f), "utf8"), html, `m/${f} 過期`);
+  const onDisk = [...readdirSync(join(ROOT, "m")), ...readdirSync(join(ROOT, "m", "g")).map(f => "g/" + f)].filter(f => f.endsWith(".html"));
+  assert.deepEqual(onDisk.sort(), [...out.files.keys()].sort(), "m/ 裡有多餘或缺少的頁面");
   assert.equal(readFileSync(join(ROOT, "sitemap.xml"), "utf8"), out.sitemap);
 });
 

@@ -10,7 +10,7 @@ name: 同步網站資料
 on:
   push:
     branches: [main]
-    paths: ['data/**', 'images/**']
+    paths: ['data/**', 'images/**', 'site-config.js', 'tools/build-member-pages.mjs']
   workflow_dispatch:
     inputs:
       allow_shrink:

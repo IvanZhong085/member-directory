@@ -6,6 +6,12 @@ const SITE = {
   ORG_NAME:  "雲榮鑽石分會",                                        // 分會名稱(所有頁面的品牌字樣)
   BRAND_SUB: "MEMBER DIRECTORY",                                    // 品牌英文副標(標示頁面性質,非分會名)
   SITE_BASE: "https://ivanzhong085.github.io/member-directory/",    // 發布後的正式網址(QR、og、vCard 都以此為準)
+  /* ── 搜尋引擎用(tools/build-member-pages.mjs 讀)───────────────────
+     改完推上去,「同步網站資料」會自動重建 m/ 夥伴頁與 sitemap.xml。 */
+  AREA: "",                 // 分會所在地,例如 "雲林"。填了會出現在每位夥伴頁的標題與描述,
+                            // 讓「地區+行業」的搜尋(如「雲林 豬肉批發」)也對得上;留空就不出現。
+  ORG_ALIASES: ["BNI 雲榮鑽石分會", "BNI Yunjung Diamond Chapter"],
+                            // 別人可能用來搜分會的其他寫法(寫進結構化資料與頁尾)
   /* Cloudflare Worker(發布中介)的網址。非機密:它只認密碼與 Origin,網址本身公開沒關係。
      visitor.html 的內嵌報名表單靠它把資料轉送到 Google 表單。 */
   RELAY_URL: "https://member-directory-relay.retetrhjj123.workers.dev",
