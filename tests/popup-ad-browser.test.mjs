@@ -87,10 +87,13 @@ try {
     // 「換一批」:動畫期間按鈕停用,換完是另外 3 張(和上一批不重疊)
     await page.getByRole("button", { name: "換一批" }).click();
     assert.ok(await page.getByRole("button", { name: "換一批" }).isDisabled(), "翻牌中不能連按");
-    await page.waitForFunction(() => !document.querySelector(".pad-again").disabled, null, { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".pad-again").disabled, null, { timeout: 10000 });
     const second = await drawn();
     assert.equal(second.filter(x => first.includes(x)).length, 0, "換一批不能抽到剛剛那幾張");
     for (const x of second) assert.ok(cfgItems.includes(x));
+    // 卡包開箱:翻完後卡包要淡出,不能蓋在卡片上
+    assert.equal(await page.evaluate(() => SITE.POPUP_AD.draw.rareChance), 0.03, "彩蛋機率 3%");
+    assert.ok(await page.evaluate(() => document.querySelector(".pad-stage").classList.contains("st-deal")));
     // 列表版(mode 拿掉)仍可用:由第 3 段圖片廣告測試涵蓋小視窗,這裡不重複
     const ctaBox = await page.locator("dialog.pad .pad-cta").boundingBox();
     assert.ok(ctaBox.y + ctaBox.height <= 860, "電腦版分享按鈕要在畫面內");
@@ -109,6 +112,29 @@ try {
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
     await page.getByRole("button", { name: "關閉廣告" }).click();
     await dialog(page).waitFor({ state: "detached" });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
+  // 1b. 彩蛋:?ad=rare 強制全部變彩卡;Math.random 固定 0.5 時(> 3%)一張都不會是彩卡
+  {
+    const { context, page, errors } = await fresh({ width: 375, height: 667 });
+    await page.goto(base + "/index.html?ad=rare");
+    await page.waitForFunction(() => document.querySelector(".pad-deck")?.classList.contains("pad-flip"));
+    assert.equal(await page.locator("dialog.pad .pad-front.pad-rare").count(), 3, "?ad=rare 三張都要是彩卡");
+    await page.waitForFunction(() => document.querySelector(".pad-luck")?.classList.contains("on"), null, { timeout: 8000 });
+    assert.match(await page.locator("dialog.pad .pad-luck").textContent(), /稀有彩卡/);
+    await page.screenshot({ path: join(out, "mobile-rare.png") });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  {
+    const { context, page, errors } = await fresh();
+    await page.addInitScript(() => { Math.random = () => 0.5; });
+    await page.goto(base + "/index.html?ad");
+    await page.waitForFunction(() => document.querySelector(".pad-deck")?.classList.contains("pad-flip"));
+    assert.equal(await page.locator("dialog.pad .pad-front.pad-rare").count(), 0, "沒中 3% 時不能出彩卡");
+    assert.equal(await page.locator("dialog.pad .pad-luck").textContent(), "");
     assert.deepEqual(errors, []);
     await context.close();
   }

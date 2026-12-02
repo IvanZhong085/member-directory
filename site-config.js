@@ -37,7 +37,7 @@ const SITE = {
      • 網址加 ?ad 可強制顯示(檢查內容用);加 ?noad 可暫時關掉(例如會議投影)。 */
   POPUP_AD: {
     enabled: true,
-    id: "draw-2026-12",             // 廣告代號,換內容就換一個(看過的人才會再看到新的)
+    id: "pack-2026-12",             // 廣告代號,換內容就換一個(看過的人才會再看到新的)
     frequency: "once",              // "once" 同一則廣告每人只看一次(換 id 才會再出現)/ "daily" 每人每天一次 / "session" 每次開瀏覽器一次
     startDate: "",                  // 檔期開始(YYYY-MM-DD),留空=立即
     endDate: "",                    // 檔期結束(含當天),留空=不限
@@ -54,6 +54,8 @@ const SITE = {
     mode: "draw",
     draw: {
       count: 3,                     // 一次抽幾張
+      rareChance: 0.03,             // 彩蛋:每張卡有 3% 機率變成整張彩色的「稀有彩卡」(網址加 ?ad=rare 可強制看樣式)
+      packTitle: "專業卡包",          // 卡包上的大字
       knowText: "我認識!傳 LINE",
       againText: "換一批",
       // 按「我認識」時帶進 LINE 的訊息;{items} = 抽到的專業別,{url} = 網站網址 + shareLink
