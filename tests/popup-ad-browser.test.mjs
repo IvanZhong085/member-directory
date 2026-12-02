@@ -93,6 +93,7 @@ try {
     for (const x of second) assert.ok(cfgItems.includes(x));
     // 卡包開箱:翻完後卡包要淡出,不能蓋在卡片上
     assert.equal(await page.evaluate(() => SITE.POPUP_AD.draw.rareChance), 0.03, "彩蛋機率 3%");
+    assert.match(await page.locator("dialog.pad .pad-hint").textContent(), /3% 機會抽到稀有彩卡/, "要告訴大家有 3% 稀有彩卡");
     assert.ok(await page.evaluate(() => document.querySelector(".pad-stage").classList.contains("st-deal")));
     // 列表版(mode 拿掉)仍可用:由第 3 段圖片廣告測試涵蓋小視窗,這裡不重複
     const ctaBox = await page.locator("dialog.pad .pad-cta").boundingBox();
