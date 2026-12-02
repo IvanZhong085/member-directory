@@ -96,8 +96,10 @@
     }
     var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    var stage = el("div", "pad-stage");
     var grid = el("div", "pad-deck");
     grid.style.setProperty("--n", n);
+    grid.style.setProperty("--c", (n - 1) / 2);
     grid.setAttribute("role", "list");
     var cards = [];
     for (var i = 0; i < n; i++) {
@@ -111,13 +113,28 @@
       back.appendChild(el("small", "", "從缺專業"));
       var front = el("div", "pad-front");
       var h = el("h3"), g = el("small");
+      front.appendChild(el("span", "pad-tag", d.rareText || "✨ 稀有彩卡"));
       front.appendChild(h); front.appendChild(g);
       inner.appendChild(back); inner.appendChild(front);
       card.appendChild(inner);
       grid.appendChild(card);
-      cards.push({ h: h, g: g });
+      cards.push({ h: h, g: g, front: front });
     }
-    body.appendChild(grid);
+    // 卡包(純裝飾,螢幕閱讀器略過)
+    var pack = el("div", "pad-pack");
+    pack.setAttribute("aria-hidden", "true");
+    var packBody = el("div", "pad-pack-body");
+    packBody.appendChild(el("span", "", (typeof SITE !== "undefined" && SITE.ORG_NAME) || ""));
+    packBody.appendChild(el("b", "", d.packTitle || "專業卡包"));
+    packBody.appendChild(el("i", "", "從缺專業 ×" + n));
+    pack.appendChild(el("div", "pad-pack-top"));
+    pack.appendChild(packBody);
+    pack.appendChild(el("div", "pad-burst"));
+    stage.appendChild(grid);
+    stage.appendChild(pack);
+    body.appendChild(stage);
+    var luck = el("p", "pad-luck");
+    body.appendChild(luck);
     var live = el("p", "sr-only");
     live.setAttribute("aria-live", "polite");
     live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)";
@@ -131,34 +148,65 @@
     acts.appendChild(know); acts.appendChild(again);
 
     var base = (typeof SITE !== "undefined" && SITE.SITE_BASE) || location.href.replace(/[^/]*$/, "");
+    // 彩蛋:每張卡各自有 rareChance 的機率變成整張彩色的稀有卡(專業別不變,只是卡面特別)
+    var chance = typeof d.rareChance === "number" ? d.rareChance : 0.03;
+    var forceRare = /[?&]ad=rare(&|$)/.test(location.search);   // 網址 ?ad=rare:全部變彩卡,檢查樣式用
+    var rareCount = 0;
     function fill(list) {
-      list.forEach(function (p, i) { cards[i].h.textContent = p.name; cards[i].g.textContent = p.group; });
+      rareCount = 0;
+      list.forEach(function (p, i) {
+        var rare = forceRare || Math.random() < chance;
+        if (rare) rareCount++;
+        cards[i].front.classList.toggle("pad-rare", rare);
+        cards[i].h.textContent = p.name;
+        cards[i].g.textContent = p.group;
+      });
       var names = list.map(function (p) { return p.name; }).join("、");
-      live.textContent = "抽到:" + names;
+      live.textContent = "抽到:" + names + (rareCount ? "。抽到稀有彩卡!" : "");
       var msg = String(d.shareText || "嗨!雲榮鑽石分會正在找「{items}」的專業夥伴,我第一個就想到你!每週例會歡迎來參訪:{url}")
         .replace(/\{items\}/g, names).replace(/\{url\}/g, base + (d.shareLink || "visitor.html"));
       know.href = "https://line.me/R/share?text=" + encodeURIComponent(msg);
     }
-    function reveal() {
-      if (reduce) { grid.classList.add("pad-flip"); return; }
-      // 等發牌動畫跑到一半再翻,看起來像「發下來 → 一張張翻開」
-      setTimeout(function () { grid.classList.add("pad-flip"); }, 520);
+    var timers = [];
+    function later(fn, ms) { timers.push(setTimeout(fn, ms)); }
+    var FLIP = 620 + n * 150;   // 全部翻完需要的時間
+    function setStage(cls) {
+      stage.className = "pad-stage";
+      void stage.offsetWidth;   // 強制重排,同一個 class 再加一次動畫才會重播
+      if (cls) stage.className = "pad-stage " + cls;
+    }
+    function showLuck() {
+      luck.textContent = rareCount ? (d.rareLuckText || "✨ 手氣太好,抽到稀有彩卡!") : "";
+      luck.classList.toggle("on", !!rareCount);
+    }
+    // 整套開箱:卡包掉下 → 抖動 → 撕開 → 卡片飛出 → 依序翻面;done 在全部翻完後呼叫
+    function openPack(done) {
+      if (reduce) { setStage("st-deal"); grid.classList.add("pad-flip"); showLuck(); if (done) done(); return; }
+      setStage("st-pack");
+      later(function () { setStage("st-open"); }, 1050);
+      later(function () { stage.className = "pad-stage st-open st-deal"; }, 1250);
+      later(function () { grid.classList.add("pad-flip"); }, 1250 + 600 + n * 90);
+      later(function () { showLuck(); if (done) done(); }, 1250 + 600 + n * 90 + FLIP);
     }
     fill(next());
-    reveal();
+    openPack();
 
     var busy = false;
     again.addEventListener("click", function () {
       if (busy) return;
-      if (reduce) { fill(next()); return; }
+      if (reduce) { fill(next()); showLuck(); return; }
       busy = true; again.disabled = true;
-      grid.classList.remove("pad-flip");          // 依序翻回背面
-      setTimeout(function () {
-        fill(next());
-        grid.classList.add("pad-flip");           // 換好內容再依序翻開
-        setTimeout(function () { busy = false; again.disabled = false; }, 620 + n * 150);
-      }, 620 + n * 150);
+      luck.classList.remove("on");
+      grid.classList.remove("pad-flip");          // 先依序翻回背面
+      later(function () {
+        setStage("");                              // 卡片收起來
+        later(function () {
+          fill(next());
+          openPack(function () { busy = false; again.disabled = false; });   // 再開一包
+        }, 260);
+      }, FLIP);
     });
+    dlg.addEventListener("close", function () { timers.forEach(clearTimeout); });
     know.addEventListener("click", function () { setTimeout(function () { dlg.close(); }, 0); });
     return { acts: acts, current: function () { return current; } };
   }
@@ -209,8 +257,54 @@
       ".pad-draw .pad-t{margin:0 30px 6px;font-size:clamp(21px,3.2vw,26px)}" +
       ".pad-draw .pad-p{margin:0 0 18px}" +
       ".pad-deck{display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:clamp(8px,2vw,16px);margin:0 auto;max-width:520px}" +
-      ".pad-card{perspective:900px;aspect-ratio:3/4;animation:pad-deal .5s cubic-bezier(.2,.8,.3,1.2) both;animation-delay:calc(var(--i)*110ms)}" +
-      "@keyframes pad-deal{from{opacity:0;transform:translateY(-60px) rotate(calc((var(--i) - 1)*-12deg)) scale(.6)}to{opacity:1;transform:none}}" +
+      /* 卡包開箱:卡包掉下來 → 抖動 → 撕開封口、閃光 → 卡片從卡包中央飛到定位 → 依序翻面 */
+      ".pad-stage{position:relative;max-width:520px;margin:0 auto}" +
+      ".pad-card{perspective:900px;aspect-ratio:3/4;opacity:0;transform:scale(.5);transition:opacity .25s,transform .25s}" +
+      ".st-deal .pad-card{opacity:1;transform:none;animation:pad-fly .6s cubic-bezier(.2,.9,.25,1.25) both;animation-delay:calc(var(--i)*90ms)}" +
+      "@keyframes pad-fly{0%{opacity:0;transform:translate(calc((var(--c) - var(--i))*108%),18%) scale(.45) rotate(calc((var(--i) - var(--c))*-20deg))}" +
+      "35%{opacity:1}100%{opacity:1;transform:none}}" +
+      ".pad-pack{position:absolute;z-index:3;top:-4%;bottom:-4%;left:50%;width:min(46%,190px);margin-left:calc(min(46%,190px)/-2);pointer-events:none;opacity:0}" +
+      ".st-pack .pad-pack{opacity:1;animation:pad-pack-in .5s cubic-bezier(.2,.9,.3,1.3) both,pad-shake .5s ease-in-out .55s both}" +
+      "@keyframes pad-pack-in{from{opacity:0;transform:translateY(-70%) scale(.5) rotate(-12deg)}to{opacity:1;transform:none}}" +
+      "@keyframes pad-shake{0%,100%{transform:none}20%{transform:rotate(-5deg) scale(1.03)}40%{transform:rotate(5deg) scale(1.05)}" +
+      "60%{transform:rotate(-4deg) scale(1.06)}80%{transform:rotate(3deg) scale(1.08)}}" +
+      ".pad-pack-top,.pad-pack-body{position:absolute;left:0;right:0;overflow:hidden;" +
+      "background:linear-gradient(135deg,#7C0A1D,#C8102E 38%,#F04A63 50%,#C8102E 62%,#7C0A1D);box-shadow:0 14px 30px -10px rgba(124,10,29,.7)}" +
+      ".pad-pack-top{top:0;height:16%;border-radius:12px 12px 0 0;border-bottom:2px dashed rgba(255,255,255,.7)}" +
+      ".pad-pack-top::before,.pad-pack-body::after{content:'';position:absolute;left:0;right:0;height:7px;" +
+      "background:repeating-linear-gradient(90deg,rgba(0,0,0,.22) 0 3px,transparent 3px 6px)}" +
+      ".pad-pack-top::before{top:0}.pad-pack-body::after{bottom:0}" +
+      ".pad-pack-body{top:16%;bottom:0;border-radius:0 0 12px 12px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;gap:4px}" +
+      ".pad-pack-body::before{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);" +
+      "background-size:250% 100%;animation:pad-foil 1.6s linear infinite}" +
+      "@keyframes pad-foil{from{background-position:150% 0}to{background-position:-100% 0}}" +
+      ".pad-pack-body span{font-size:11px;letter-spacing:.2em;opacity:.9}" +
+      ".pad-pack-body b{font-size:clamp(18px,4.6vw,24px);line-height:1.15;text-shadow:0 2px 8px rgba(0,0,0,.35)}" +
+      ".pad-pack-body i{font-style:normal;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.2)}" +
+      ".pad-burst{position:absolute;left:50%;top:16%;width:220%;aspect-ratio:1;margin-left:-110%;margin-top:-110%;border-radius:50%;opacity:0;" +
+      "background:radial-gradient(circle,rgba(255,255,255,1) 0,rgba(255,236,170,.85) 18%,rgba(255,120,140,.35) 42%,transparent 66%)}" +
+      ".st-open .pad-pack{animation:none;opacity:1}" +
+      ".pad-deck{position:relative;z-index:1}.st-deal .pad-deck{z-index:4}" +
+      ".st-open .pad-pack-top{animation:pad-tear .5s cubic-bezier(.3,.6,.4,1) both}" +
+      "@keyframes pad-tear{to{transform:translate(-40%,-140%) rotate(-28deg);opacity:0}}" +
+      ".st-open .pad-burst{animation:pad-burst .7s ease-out both}" +
+      "@keyframes pad-burst{0%{opacity:0;transform:scale(.1)}30%{opacity:1}100%{opacity:0;transform:scale(1.3)}}" +
+      ".st-open .pad-pack-body{animation:pad-sink .55s ease-in .18s both}" +
+      "@keyframes pad-sink{to{transform:translateY(55%) scale(.9);opacity:0}}" +
+      /* 稀有彩卡:整張彩虹全像,會流動、發光,還有角標 */
+      ".pad-tag{display:none}" +
+      ".pad-front.pad-rare{padding:24px 6px 20px;border:2px solid #fff;color:#fff;background:linear-gradient(115deg,#ff5f6d,#ffc371,#5ee7a0,#4facfe,#a66cff,#ff6fd8,#ff5f6d);" +
+      "background-size:300% 300%;animation:pad-holo 3s linear infinite;box-shadow:0 0 0 2px #FFD76A,0 0 26px 4px rgba(255,200,90,.75)}" +
+      "@keyframes pad-holo{from{background-position:0% 50%}to{background-position:300% 50%}}" +
+      ".pad-front.pad-rare h3{color:#fff;text-shadow:0 2px 6px rgba(80,0,60,.55)}" +
+      ".pad-front.pad-rare small{background:rgba(255,255,255,.92);color:#7C0A1D}" +
+      ".pad-front.pad-rare .pad-tag{display:block;position:absolute;top:6px;left:50%;transform:translateX(-50%);white-space:nowrap;" +
+      "padding:2px 8px;border-radius:999px;background:#1B1C22;color:#FFD76A;font-size:clamp(9.5px,2.3vw,11px);font-weight:800;letter-spacing:.04em}" +
+      ".pad-flip .pad-front.pad-rare::after{content:'✦  ✧  ✦';position:absolute;inset:auto 0 3%;text-align:center;color:#fff;font-size:12px;" +
+      "letter-spacing:.3em;animation:pad-twinkle 1.2s ease-in-out infinite alternate}" +
+      "@keyframes pad-twinkle{from{opacity:.35;transform:scale(.9)}to{opacity:1;transform:scale(1.1)}}" +
+      ".pad-luck:empty{display:none}.pad-luck{margin:12px 0 0;font-weight:800;color:#A50D26;opacity:0;transition:opacity .3s}" +
+      ".pad-luck.on{opacity:1}" +
       ".pad-card-in{position:relative;width:100%;height:100%;transform-style:preserve-3d;" +
       "transition:transform .62s cubic-bezier(.3,.7,.2,1.15);transition-delay:calc(var(--i)*150ms)}" +
       ".pad-flip .pad-card-in{transform:rotateY(180deg)}" +
@@ -236,7 +330,7 @@
       ".pad-draw .pad-foot{position:static;background:none;padding:18px 0 20px}" +
       ".pad-self{display:inline-block;margin-top:14px;color:#C8102E;font-size:14px;font-weight:700;text-decoration:none}" +
       "@media (max-width:420px){.pad-draw .pad-body{padding:20px 14px 0}.pad-acts .pad-cta,.pad-again{font-size:15px}}" +
-      "@media (prefers-reduced-motion:reduce){.pad-card,.pad-flip .pad-front::before{animation:none}.pad-card-in{transition:none}}";
+      "@media (prefers-reduced-motion:reduce){.pad-card,.st-deal .pad-card,.pad-flip .pad-front::before,.pad-front.pad-rare,.pad-flip .pad-front.pad-rare::after{animation:none}.pad-card,.pad-card-in{transition:none}.pad-pack{display:none}}";
     document.head.appendChild(style);
 
     var cats = categories();
