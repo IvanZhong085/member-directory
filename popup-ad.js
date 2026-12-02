@@ -133,6 +133,13 @@
     stage.appendChild(grid);
     stage.appendChild(pack);
     body.appendChild(stage);
+    // 彩蛋說明:先告訴大家有稀有卡,才會想多抽幾次
+    var chanceCfg = typeof d.rareChance === "number" ? d.rareChance : 0.03;
+    if (chanceCfg > 0) {
+      var pct = Math.round(chanceCfg * 1000) / 10;
+      body.appendChild(el("p", "pad-hint",
+        String(d.hintText || "✨ 每張 {pct}% 機會抽到稀有彩卡,多抽幾次吧!").replace(/\{pct\}/g, pct)));
+    }
     var luck = el("p", "pad-luck");
     body.appendChild(luck);
     var live = el("p", "sr-only");
@@ -303,6 +310,8 @@
       ".pad-flip .pad-front.pad-rare::after{content:'✦  ✧  ✦';position:absolute;inset:auto 0 3%;text-align:center;color:#fff;font-size:12px;" +
       "letter-spacing:.3em;animation:pad-twinkle 1.2s ease-in-out infinite alternate}" +
       "@keyframes pad-twinkle{from{opacity:.35;transform:scale(.9)}to{opacity:1;transform:scale(1.1)}}" +
+      ".pad-hint{display:table;margin:12px auto 0;padding:5px 12px;border-radius:14px;background:#FFF8EB;border:1px solid #F0D9A8;" +
+      "color:#8A6116;font-size:13.5px;font-weight:700;line-height:1.4}" +
       ".pad-luck:empty{display:none}.pad-luck{margin:12px 0 0;font-weight:800;color:#A50D26;opacity:0;transition:opacity .3s}" +
       ".pad-luck.on{opacity:1}" +
       ".pad-card-in{position:relative;width:100%;height:100%;transform-style:preserve-3d;" +

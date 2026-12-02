@@ -55,6 +55,7 @@ const SITE = {
     draw: {
       count: 3,                     // 一次抽幾張
       rareChance: 0.03,             // 彩蛋:每張卡有 3% 機率變成整張彩色的「稀有彩卡」(網址加 ?ad=rare 可強制看樣式)
+      hintText: "✨ 每張 {pct}% 機會抽到稀有彩卡,多抽幾次吧!",   // 卡片下方的說明;{pct} 自動帶入機率
       packTitle: "專業卡包",          // 卡包上的大字
       knowText: "我認識!傳 LINE",
       againText: "換一批",
