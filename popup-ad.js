@@ -31,11 +31,12 @@
 
   // 「看過」的紀錄:換 id 就等於換一檔新廣告,所有人會再看到一次
   var key = "popup-ad-seen:" + (cfg.id || "default");
-  var freq = cfg.frequency || "once";   // "once" 同一則只看一次 / "daily" 每天一次 / "session" 每次開瀏覽器一次
+  var freq = cfg.frequency || "once";   // "once" 同一則只看一次 / "daily" 每天一次 / "session" 每次開瀏覽器一次 / "always" 每次進首頁都出現
   var store = null;
   try { store = freq === "session" ? sessionStorage : localStorage; } catch (e) {}
   function seen() {
     try {
+      if (freq === "always") return false;
       var v = store && store.getItem(key);
       if (!v) return false;
       return freq === "daily" ? v === day : true;
