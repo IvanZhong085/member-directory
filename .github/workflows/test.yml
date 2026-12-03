@@ -117,6 +117,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tests/popup-ad-browser.test.mjs
 
+      - name: 驗證流量分析(留空不載入、夥伴頁路徑、3 分鐘事件、點擊事件、notrack)
+        if: ${{ !cancelled() }}
+        run: node tests/analytics-browser.test.mjs
+
   # main 上出問題就開 issue 通知(PR 上的失敗 PR 頁面本來就看得到,不另外通知)
   notify:
     needs: [test, groups-browser]
