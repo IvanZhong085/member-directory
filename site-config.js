@@ -16,6 +16,12 @@ const SITE = {
      visitor.html 的內嵌報名表單靠它把資料轉送到 Google 表單。 */
   RELAY_URL: "https://member-directory-relay.retetrhjj123.workers.dev",
 
+  /* ── 流量分析(analytics.js 讀)────────────────────────────────────
+     Google Analytics 4 的「評估 ID」,長得像 "G-ABC123XYZ"。留空 = 不追蹤、不載入任何 Google 程式。
+     填好推上去:首頁/產業小組/參訪/貼文卡立即生效;m/ 夥伴頁由「同步網站資料」自動重建後生效。
+     設定步驟見 README「流量分析」。 */
+  GA4_ID: "",
+
   /* ── 四個外部連結(Google 表單/試算表)──────────────────────────────
      都由 tools/google-form.gs 的對應函式建立,執行後把「執行紀錄」印出的網址貼到這裡。
      ⚠ 留空不會壞掉:相關按鈕會自動隱藏或改走替代文案,填上去才出現。 */

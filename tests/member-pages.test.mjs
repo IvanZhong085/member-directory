@@ -122,6 +122,16 @@ test("小組頁網址用組 id(改代號不會斷),沒有 id 才用代號;同 sl
   assert.ok(!out.has("g/g9.html"), "沒有成員的組不產生頁面");
 });
 
+test("GA4:留空不輸出任何 script;填了只載入 analytics.js 並帶 ID,路徑依層級正確;不合法 ID 不輸出", () => {
+  const on = build(groups, { seo: { AREA: "", GA4_ID: "G-TEST1234" } }).files;
+  assert.match(on.get("z_m1.html"), /<script src="\.\.\/analytics\.js\?v=1" data-ga4="G-TEST1234" defer><\/script>/);
+  const gp = [...on.keys()].find(k => k.startsWith("g/"));
+  assert.match(on.get(gp), /<script src="\.\.\/\.\.\/analytics\.js\?v=1" data-ga4="G-TEST1234" defer>/);
+  for(const html of on.values()) assert.doesNotMatch(html.replace(/<script src="(\.\.\/)+analytics\.js[^>]*><\/script>/g, ""), /<script src=/);
+  const bad = build(groups, { seo: { AREA: "", GA4_ID: 'G-1"><script>' } }).files;
+  for(const html of bad.values()) assert.doesNotMatch(html, /analytics\.js|data-ga4/);
+});
+
 test("頁面輕量:不載入 data.js / app.js / 外部 CSS,內嵌 data: 圖片不輸出", () => {
   for(const html of files.values()){
     assert.doesNotMatch(html, /<script src=/);

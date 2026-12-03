@@ -18,10 +18,10 @@ const PAGES = {
   /* admin-logic.js 也要列進來:它是 admin.html 實際載入的檔案之一,漏了的話
      它裡面的函式從來不會被掃到 —— 抽出來的純邏輯少了呼叫端也不會有人發現。 */
   "admin.html":     ["site-config.js", "csv-schema.js", "admin-logic.js", "admin.js", "admin.html"],
-  "index.html":     ["site-config.js", "data.js", "qrcode.js", "sharecard.js", "app.js", "popup-ad.js", "index.html"],
-  "spotlight.html": ["site-config.js", "data.js", "qrcode.js", "sharecard.js", "spotlight.js", "spotlight.html"],
-  "groups.html":    ["site-config.js", "data.js", "qrcode.js", "groups-view.js", "groups.html"],
-  "visitor.html":   ["site-config.js", "data.js", "visitor.html"],
+  "index.html":     ["site-config.js", "analytics.js", "data.js", "qrcode.js", "sharecard.js", "app.js", "popup-ad.js", "index.html"],
+  "spotlight.html": ["site-config.js", "analytics.js", "data.js", "qrcode.js", "sharecard.js", "spotlight.js", "spotlight.html"],
+  "groups.html":    ["site-config.js", "analytics.js", "data.js", "qrcode.js", "groups-view.js", "groups.html"],
+  "visitor.html":   ["site-config.js", "analytics.js", "data.js", "visitor.html"],
 };
 /* 只掃第一方程式碼(第三方與資料檔跳過) */
 const SKIP = new Set(["data.js", "qrcode.js", "site-config.js"]);

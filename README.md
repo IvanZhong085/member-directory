@@ -14,6 +14,7 @@ member-site/            ← 這個資料夾的內容 = 網站根目錄
 ├─ data/         ★ 資料的真實來源：_index.json（分會結構）+ 各組一個 json
 ├─ data.js       ⚙ 由 data/ 自動合併產生的產出物，前台載入這一個（請勿手改）
 ├─ images/       成員照片
+├─ analytics.js     流量分析（GA4）；site-config.js 的 GA4_ID 留空時不做任何事，見「九、流量分析」
 ├─ site-config.js ★ 分會名稱、正式網址與外部連結的單一來源（各頁與 Node 工具共用）
 ├─ spotlight.html / spotlight.js   夥伴聚光燈產生器（貼文文案＋分享卡）
 ├─ sharecard.js  分享工具模組（分享卡繪製、QR、vCard、文案模板）
@@ -475,6 +476,32 @@ dismissFailedMemberUpdate("回應 ID")              // 已經手動處理好、�
 3. 通知組長：**舊的「已帶好名字的連結」全部作廢**，要重新從成員卡複製。
 
 > ⚠ **`INTAKE_SECRET` 外流的話，任何人都能不經過表單，直接把更新送進待審核區**（上面的自動暫停也擋不到）。要換新的時候，Cloudflare 的 Worker 變數和 Apps Script 的指令碼屬性**兩邊要一起換**，換完跑一次 `checkMemberUpdateForm`，確認「連線與密碼」是 ✅。
+
+---
+
+## 九、流量分析（Google Analytics 4）
+
+網站本身的「瀏覽次數」只會累加頁面被開了幾次，分不出幾個人、看多久、從哪來。要知道這些就要接 GA4（免費）。
+`site-config.js` 的 `GA4_ID` 留空時什麼都不載入；填了才開始追蹤。
+
+**設定一次（約 10 分鐘）：**
+1. 到 <https://analytics.google.com/> 用分會的 Google 帳號登入 →「開始評估」→ 帳戶名稱填分會名稱 → 資源名稱填「會員名錄」，時區選「台灣」、幣別「新台幣」。
+2. 平台選「網站」，網址填 `ivanzhong085.github.io/member-directory`，串流名稱隨意。
+3. 建好後畫面上會有「評估 ID」，長得像 `G-ABC123XYZ`。把它填進 `site-config.js` 的 `GA4_ID: "G-ABC123XYZ"`，推上去。
+4. 同一個串流頁面點「加強型評估」的齒輪 → **關掉「根據瀏覽記錄事件變更網頁」**（首頁的夥伴內頁由 analytics.js 自己送，不關會重複計算），其他維持開啟。
+5. 管理 → 資料顯示 → 事件：等 `engaged_3min` 出現後（有人看滿 3 分鐘才會出現，最多等一天），把它標成「關鍵事件」。`generate_lead`（參訪報名成功）也標起來。
+
+**怎麼看：**
+- 本月有多少人：報表 › 總覽的「使用者」。
+- 看超過 3 分鐘的有多少人：報表 › 互動 › 關鍵事件 › `engaged_3min` 的「使用者總數」。
+- 從哪裡來（LINE、FB、Google 搜尋）：報表 › 獲客 › 流量開發。
+- 哪位夥伴最多人看：報表 › 互動 › 網頁和畫面，路徑 `/member-directory/member/<編號>` 與 `/member-directory/m/<編號>.html` 都是夥伴頁。
+
+**其他事件：** `website_click`（點公司網站）、`save_contact`（存入通訊錄）、`share`（分享）、`visitor_intent`（點報名參訪）、`view_search_results`（搜尋）、`ad_line_share`（彈出廣告傳 LINE）。
+
+**不把自己算進去：** 在自己的瀏覽器開一次 `…/member-directory/?notrack`，之後這台瀏覽器都不計；`?track` 恢復。後台 admin.html 本來就不追蹤。
+
+> 隱私：不送姓名、電話、報名表內容；夥伴頁只帶夥伴編號。
 
 ---
 
