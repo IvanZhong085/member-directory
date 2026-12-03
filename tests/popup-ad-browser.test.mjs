@@ -101,13 +101,11 @@ try {
     await page.screenshot({ path: join(out, "desktop.png") });
     await page.keyboard.press("Escape");
     await dialog(page).waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => SITE.POPUP_AD.frequency), "always", "站長要求:每次進首頁都出現");
     await page.reload();
-    await page.waitForTimeout(2200);
-    assert.equal(await dialog(page).count(), 0, "同一天第二次開不應再出現");
-    // ?ad-campaign 之類的參數不能被當成 ?ad
-    await page.goto(base + "/index.html?ad-campaign=x");
-    await page.waitForTimeout(500);
-    assert.equal(await dialog(page).count(), 0, "?ad-campaign 不應強制顯示");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
     // ?ad 強制顯示;點 × 關閉
     await page.goto(base + "/index.html?ad");
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
@@ -189,6 +187,27 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+
+  // 4b. daily / once:看過之後重新整理不再出現(always 由第 1 段涵蓋)
+  for (const freq of ["daily", "once"]) {
+    popupOverride = { enabled: true, id: "freq-" + freq, frequency: freq, title: "頻率測試", text: "x", delayMs: 0 };
+    const { context, page, errors } = await fresh();
+    await page.goto(base + "/index.html");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+    await page.reload();
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 0, freq + " 看過後重新整理不應再出現");
+    // ?ad-campaign 之類的參數不能被當成 ?ad(強制顯示)
+    await page.goto(base + "/index.html?ad-campaign=x");
+    await page.waitForTimeout(500);
+    assert.equal(await dialog(page).count(), 0, "?ad-campaign 不應強制顯示");
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  popupOverride = null;
 
   // 5. 關閉/檔期外/?noad:不建 DOM、不下載圖片
   for (const [label, cfg, query] of [
