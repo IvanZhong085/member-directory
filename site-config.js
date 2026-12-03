@@ -44,7 +44,7 @@ const SITE = {
   POPUP_AD: {
     enabled: true,
     id: "pack-2026-12b",            // 廣告代號,換內容就換一個(看過的人才會再看到新的)
-    frequency: "daily",             // "daily" 每人每天一次 / "always" 每次進首頁都出現 / "session" 每次開瀏覽器一次 / "once" 同一則廣告每人只看一次(換 id 才會再出現)
+    frequency: "always",            // "always" 每次進首頁都出現 / "daily" 每人每天一次 / "session" 每次開瀏覽器一次 / "once" 同一則廣告每人只看一次(換 id 才會再出現)
     startDate: "",                  // 檔期開始(YYYY-MM-DD),留空=立即
     endDate: "",                    // 檔期結束(含當天),留空=不限
     delayMs: 0,                     // 開站後幾毫秒才跳出;0 = 一打開就出現
