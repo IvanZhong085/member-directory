@@ -132,9 +132,9 @@ test("GA4:留空不輸出任何 script;填了只載入 analytics.js 並帶 ID,�
   for(const html of bad.values()) assert.doesNotMatch(html, /analytics\.js|data-ga4/);
 });
 
-test("頁面輕量:不載入 data.js / app.js / 外部 CSS,內嵌 data: 圖片不輸出", () => {
+test("頁面輕量:不載入 data.js / app.js / 外部 CSS,內嵌 data: 圖片不輸出(唯一例外是 GA4 的 analytics.js)", () => {
   for(const html of files.values()){
-    assert.doesNotMatch(html, /<script src=/);
+    assert.doesNotMatch(html.replace(/<script src="(\.\.\/)+analytics\.js[^>]*><\/script>/g, ""), /<script src=/);
     assert.doesNotMatch(html, /rel="stylesheet"/);
     assert.doesNotMatch(html, /src="data:/);
   }
