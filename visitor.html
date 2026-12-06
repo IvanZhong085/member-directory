@@ -279,7 +279,8 @@
   <div class="share-row"><button id="btn-share" type="button">🔗 複製本頁連結,邀請朋友</button></div>
 </footer>
 
-<script src="site-config.js?v=1"></script>
+<script src="site-config.js?v=2"></script>
+<script src="analytics.js?v=1" defer></script>
 <script src="data.js?v=d35eeda6"></script>
 <script src="data-fresh.js?v=1"></script>
 <script>
@@ -539,6 +540,7 @@
           say("報名成功 ✔ 我們會盡快與你聯繫，確認場次與座位。", "ok");
           btn.textContent = "已送出";
           showNextSteps(body.referrer);
+          if(window.mdTrack) window.mdTrack("generate_lead", { form: "visitor" });   // 不送引薦人姓名:個資不進 GA
           return;   // 成功就不要讓人重複送出
         }
         btn.disabled = false; btn.textContent = label;

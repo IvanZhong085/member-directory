@@ -49,9 +49,10 @@ const maxDay = days => days.filter(Boolean).sort().pop() || "";
 
 /* 分會所在地與別名(選填)。AREA 例如「雲林」:填了才會出現在標題、描述與結構化資料。
    ORG_ALIASES 是大家可能用來搜分會的其他寫法(例如「BNI 雲榮鑽石分會」)。 */
-let AREA, ALIASES, ORG_FULL;
-function setSeoConfig({ AREA: area = "", ORG_ALIASES: aliases = [] } = {}){
+let AREA, ALIASES, ORG_FULL, GA4_ID;
+function setSeoConfig({ AREA: area = "", ORG_ALIASES: aliases = [], GA4_ID: ga4 = "" } = {}){
   AREA = oneLine(area);
+  GA4_ID = /^G-[A-Z0-9]{4,20}$/.test(ga4 || "") ? ga4 : "";
   ALIASES = (Array.isArray(aliases) ? aliases : []).map(oneLine).filter(Boolean);
   ORG_FULL = AREA ? `${AREA}・${ORG}` : ORG;          // 標題、描述裡的分會寫法
 }
@@ -140,6 +141,10 @@ footer{border-top:1px solid var(--border);color:var(--muted);font-size:13px;text
 @media (max-width:520px){h1{font-size:26px}.photo{width:100%;max-width:260px}}
 `.trim().replace(/\n/g, "");
 
+/* 流量分析:site-config.js 填了 GA4_ID 才輸出這一行;留空時頁面維持零外部程式。
+   ID 寫在 data-ga4 上(夥伴頁不載入 site-config.js),只允許 G- 開頭的安全字元(setSeoConfig 驗證)。 */
+const gaTag = icon => GA4_ID ? `<script src="${icon.replace(/favicon\.svg$/, "analytics.js")}?v=1" data-ga4="${GA4_ID}" defer></script>\n` : "";
+
 function head({ title, desc, url, image, imageAlt, ogType, icon, extra = "" }){
   return `<!doctype html>
 <html lang="zh-Hant-TW">
@@ -161,7 +166,7 @@ function head({ title, desc, url, image, imageAlt, ogType, icon, extra = "" }){
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/svg+xml" href="${icon}">
 <style>${CSS}</style>
-${extra}</head>`;
+${gaTag(icon)}${extra}</head>`;
 }
 
 /* up = 回到網站根目錄的相對路徑("../" 或 "../../"),m = 回到 m/ 的相對路徑 */
