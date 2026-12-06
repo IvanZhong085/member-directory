@@ -294,7 +294,8 @@
           <circle cx="260" cy="60" r="8" fill="var(--red)"/>
           <circle cx="120" cy="180" r="5" fill="var(--red-200)"/>
         </svg>
-        <div class="hero-eyebrow anim" style="--i:0">${esc(SITE.BRAND_SUB)}</div>
+        <!-- 「BNI」「雲榮分會」要是畫面上看得到的字,Google 才會把首頁對上「BNI 雲榮分會」這類搜尋 -->
+        <div class="hero-eyebrow anim" style="--i:0">BNI${SITE.AREA ? " " + esc(SITE.AREA) : ""}・雲榮分會</div>
         <h1 class="anim" style="--i:1">${esc(SITE.ORG_NAME)}<span class="accent">會員名錄</span></h1>
         <p class="hero-sub anim" style="--i:2">依專業分組瀏覽每一位成員的照片、專業項目與引薦資訊，點進個人頁面查看完整介紹。</p>
         <!-- 產業小組總圖:一頁式總表(groups.html),來賓最常要的「一眼看完 12 組」;
