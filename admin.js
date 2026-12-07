@@ -152,22 +152,38 @@
      按下去就是重複認領。
      改走 Worker 之後,載入與驗證來自同一個立即一致的來源。 */
   let pagesFallbackWarned = false;
+  /* ★ 一個檔一個請求、全部同時送出(2026-12 後台加速)。
+     Worker 的 /read 是在伺服器端**一個接一個**向 GitHub 讀檔:總管理員 14 個檔、每個約
+     0.2 秒,整包要等 2.8 秒以上 —— 那是後台打開要等 4 秒的主因。拆成單檔請求同時送,
+     Worker 會平行處理,總時間變成「最慢的那一個檔」(約 0.3 秒)。
+     不必改 Worker、讀的仍是同一個權威來源;GitHub API 的呼叫次數也跟原本一樣。 */
+  async function readOneFromWorker(session, p){
+    const res = await workerFetch("/read", { session, paths: [p] });
+    if(res && res.ok && res.files){
+      const f = res.files[p];
+      return (f && f.exists)
+        ? { json: JSON.parse(f.text), text: f.text, hash: f.hash, blobSha: f.blobSha }
+        : null;
+    }
+    const err = new Error("read_failed:" + ((res && res.error) || "unknown"));
+    /* 回 ok 卻沒有 files = 不認得 /read 的舊版 Worker,與 not_found 同樣處理 */
+    err.workerError = (res && res.ok && !res.files) ? "not_found" : (res && res.error);
+    throw err;
+  }
   async function fetchMany(paths){
     const session = loadSession();
-    if(workerCaps.read && session){
-      const res = await workerFetch("/read", { session, paths });
-      if(res && res.ok && res.files){
-        const out = {};
-        for(const p of paths){
-          const f = res.files[p];
-          out[p] = (f && f.exists)
-            ? { json: JSON.parse(f.text), text: f.text, hash: f.hash, blobSha: f.blobSha }
-            : null;
-        }
+    /* 不再先等 /ping 問「支不支援 /read」才開始讀(那是多一趟來回):直接讀,
+       只有 Worker 明確回「沒有這個端點」(舊版 Worker)時才退回公開網站。 */
+    if(session && workerCaps.read !== false){
+      const out = {};
+      try{
+        const got = await Promise.all(paths.map(p => readOneFromWorker(session, p)));
+        paths.forEach((p, i) => { out[p] = got[i]; });
         return out;
+      }catch(e){
+        // 讀不到就不要靜默改用落後的來源當版本基準 —— 那正是死迴圈的來源
+        if(e.workerError !== "not_found") throw e;
       }
-      // 讀不到就不要靜默改用落後的來源當版本基準 —— 那正是死迴圈的來源
-      throw new Error("read_failed:" + ((res && res.error) || "unknown"));
     }
     if(!pagesFallbackWarned){
       pagesFallbackWarned = true;
@@ -175,28 +191,143 @@
             { warn:true, duration:8000 });
     }
     const out = {};
-    for(const p of paths) out[p] = await fetchFromPages(p);
+    await Promise.all(paths.map(async p => { out[p] = await fetchFromPages(p); }));
     return out;
   }
-  /* 依角色載入:總管理員 13 個檔,組長 2 個(結構 + 自己那組) */
-  async function loadData(){
-    await ensureCaps();     // 要先知道 Worker 支不支援 /read 才決定從哪讀
-    const IDX = "data/_index.json";
-    const first = await fetchMany([IDX]);
-    if(!first[IDX]) throw new Error("讀不到 " + IDX);
-    INDEX = first[IDX].json;
-    baseHashes[IDX] = first[IDX].hash;
-    baseBlobShas[IDX] = first[IDX].blobSha || "";
-    loadedBody[IDX] = first[IDX].text;
 
+  /* ---------- 秒開:先畫上次的資料,背景再跟伺服器對齊 ----------
+     每次成功載入後,把讀到的檔案原文留一份在這台裝置(依角色範圍分開存)。
+     下次打開後台(或登入成功)時先用它把畫面立刻畫出來,同時照常向 Worker 讀最新版;
+     最新版回來後整個重畫。對齊之前編輯區設成 inert(看得到、捲得動,但點不了也打不了字),
+     所以不可能在「舊版本」上做出任何修改 —— 版本基準(baseHashes)只來自伺服器。
+     內容跟草稿同一等級(草稿本來就把整份資料存在 localStorage),登出時清掉。 */
+  const CACHE_PREFIX = "member-directory-admin-cache-v1:";
+  function cacheKey(){ return CACHE_PREFIX + (isLeader() ? myGroupCode().toLowerCase() : "all"); }
+  function writeCache(files){
+    if(isViewer()) return;   // 唯讀帳號不在裝置上留資料(與草稿同一原則)
+    try{ localStorage.setItem(cacheKey(), JSON.stringify({ savedAt: Date.now(), files })); }catch(e){}
+  }
+  function readCache(){
+    if(isViewer()) return null;
+    try{
+      const c = JSON.parse(localStorage.getItem(cacheKey()) || "null");
+      return c && c.files && typeof c.files === "object" ? c : null;
+    }catch(e){ return null; }
+  }
+  function clearCaches(){
+    try{
+      Object.keys(localStorage).filter(k => k.indexOf(CACHE_PREFIX) === 0).forEach(k => localStorage.removeItem(k));
+    }catch(e){}
+  }
+  /* 這台裝置第一次登入(還沒有快取)時的替代來源:鎖定畫面一出現就先從公開網站把
+     結構檔與各組檔抓下來(本來就是公開檔案,任何人打開網站都讀得到)。使用者打帳密的
+     那幾秒就下載完了,登入成功當下拿它先畫畫面、也拿它猜要讀哪些分組檔。
+     它可能比伺服器落後幾分鐘 —— 只用來畫面與猜路徑,版本基準一律來自 Worker。 */
+  let publicFiles = null, publicPrefetching = false;
+  function prefetchPublic(){
+    if(publicFiles || publicPrefetching) return;
+    publicPrefetching = true;
+    (async () => {
+      try{
+        const r = await fetch(INDEX_PATH);
+        if(!r.ok) return;
+        const idxText = await r.text();
+        const files = { [INDEX_PATH]: idxText };
+        await Promise.all(JSON.parse(idxText).map(async e => {
+          const p = dataPathOf(e.code);
+          const g = await fetch(p);
+          if(g.ok) files[p] = await g.text();
+        }));
+        publicFiles = files;
+      }catch(e){
+      }finally{ publicPrefetching = false; }
+    })();
+  }
+  function paintSource(){ return readCache() || (publicFiles ? { files: publicFiles } : null); }
+  /* 分組檔(已 parse)→ 編輯器用的分組物件 */
+  function groupFromFile(e, json){
+    return { code: e.code, name: e.name, leader: json.leader ?? "", room: json.room ?? "",
+             members: json.members ?? [], id: e.id, recruiting: json.recruiting ?? [] };
+  }
+  function wantedEntries(index){
     const code = myGroupCode().trim().toLowerCase();
-    const wanted = isLeader() ? INDEX.filter(e => String(e.code).trim().toLowerCase() === code) : INDEX;
+    return isLeader() ? index.filter(e => String(e.code).trim().toLowerCase() === code) : index;
+  }
+  let syncing = false;
+  function setSyncing(on){
+    syncing = !!on;
+    document.body.classList.toggle("adm-syncing", syncing);
+    document.querySelectorAll(".adm-wrap, .adm-actions").forEach(el => { el.inert = syncing; });
+    if(syncing) saveState.textContent = "同步最新資料中…";
+  }
+  /* 有快取(或這個範圍的草稿)就先畫出來;回傳有沒有畫。只動畫面用的 DATA/PENDING,
+     不碰任何版本基準 —— loadData() 回來會整份蓋掉。 */
+  function paintFromCache(){
+    let data = null, pending = [];
+    if(!isViewer()){
+      try{
+        const d = JSON.parse(localStorage.getItem(draftKey()) || "null");
+        if(d && Array.isArray(d.data) && d.data.length){
+          data = d.data; pending = Array.isArray(d.pending) ? d.pending : [];
+        }
+      }catch(e){}
+    }
+    if(!data){
+      const c = paintSource();
+      if(!c) return false;
+      try{
+        const index = JSON.parse(c.files[INDEX_PATH]);
+        const out = [];
+        for(const e of wantedEntries(index)){
+          const t = c.files[dataPathOf(e.code)];
+          if(typeof t !== "string") return false;
+          out.push(groupFromFile(e, JSON.parse(t)));
+        }
+        if(!out.length) return false;
+        data = out;
+        const pt = c.files[PENDING_PATH];
+        if(typeof pt === "string"){ const pj = JSON.parse(pt); pending = Array.isArray(pj) ? pj : []; }
+      }catch(e){ return false; }
+    }
+    DATA = data; PENDING = pending;
+    fixSelected();
+    setSyncing(true);
+    renderAll();
+    return true;
+  }
+
+  /* 依角色載入:總管理員 13 個檔,組長 2 個(結構 + 自己那組)
+     ★ 一趟來回讀完:結構檔、待認領區、以及「預期要讀的分組檔」同時送出 ——
+     組長的分組檔路徑由自己的代號就算得出來;總管理員用上次載入時的結構檔猜。
+     結構檔回來後若發現猜漏了(新增或改名的組)才補讀那幾個,猜多的直接丟掉。 */
+  async function loadData(){
+    /* Worker 能力(/ping)跟讀檔同時問,不再排在讀檔前面。結尾仍會等它:
+       回收區、待認領照片、夥伴更新審核這些區塊要靠它決定顯示與否,原本的保證不變。 */
+    const capsP = ensureCaps();
+    const IDX = "data/_index.json";
+    const guess = new Set();
+    if(isLeader()){
+      if(myGroupCode().trim()) guess.add(dataPathOf(myGroupCode()));
+    }else{
+      const c = paintSource();
+      try{ if(c && c.files[IDX]) JSON.parse(c.files[IDX]).forEach(e => guess.add(dataPathOf(e.code))); }catch(e){}
+    }
+    const got = await fetchMany([IDX, PENDING_PATH].concat([...guess]));
+    if(!got[IDX]) throw new Error("讀不到 " + IDX);
+    INDEX = got[IDX].json;
+    baseHashes[IDX] = got[IDX].hash;
+    baseBlobShas[IDX] = got[IDX].blobSha || "";
+    loadedBody[IDX] = got[IDX].text;
+
+    const wanted = wantedEntries(INDEX);
     const paths = wanted.map(e => dataPathOf(e.code));
     /* 待認領區:新夥伴自填表單送來的申請。所有角色都載入——組長要能認領自己那組的人。
        檔案可能還不存在(還沒有人申請過),那不是錯誤,當成空清單。 */
-    const got = await fetchMany(paths.concat([PENDING_PATH]));
+    const missing = paths.filter(p => !(p in got));
+    if(missing.length) Object.assign(got, await fetchMany(missing));
 
     const next = [];
+    const cacheFiles = { [IDX]: got[IDX].text };
     for(const e of wanted){
       const path = dataPathOf(e.code);
       const f = got[path];
@@ -205,8 +336,8 @@
       baseBlobShas[path] = f.blobSha || "";
       originalPathByGroupId[e.id] = path;      // 改名時要靠它刪掉舊檔
       loadedBody[path] = serializeBody(groupBody(f.json));
-      next.push({ code: e.code, name: e.name, leader: f.json.leader ?? "", room: f.json.room ?? "",
-                  members: f.json.members ?? [], id: e.id, recruiting: f.json.recruiting ?? [] });
+      cacheFiles[path] = f.text;
+      next.push(groupFromFile(e, f.json));
     }
     DATA = next;
 
@@ -216,12 +347,15 @@
       baseHashes[PENDING_PATH] = p.hash;
       baseBlobShas[PENDING_PATH] = p.blobSha || "";
       loadedBody[PENDING_PATH] = p.text;
+      cacheFiles[PENDING_PATH] = p.text;
     } else {
       PENDING = [];
       delete baseHashes[PENDING_PATH];
       delete baseBlobShas[PENDING_PATH];
       loadedBody[PENDING_PATH] = null;
     }
+    writeCache(cacheFiles);
+    await capsP;
     fixSelected();
     /* 夥伴資料更新的待審核清單跟著每一次載入重抓:登入、認領、套用、捨棄變更都會經過這裡。
        審核畫面的「目前（網站上）」是拿 DATA 比的,DATA 換了清單就該跟著換。
@@ -1622,6 +1756,7 @@
     byId("lock-error").hidden = true;
     byId("lock-overlay").hidden = false;
     if(configured) byId("lock-user").focus();
+    if(configured && !readCache()) prefetchPublic();   // 趁打帳密的時間先備好畫面用的資料
   }
   function hideLock(){ byId("lock-overlay").hidden = true; }
 
@@ -1676,6 +1811,7 @@
 
   function logout(){
     clearSession();
+    clearCaches();           // 秒開用的資料快取跟著登出清掉(共用電腦上不留)
     /* 待認領照片的 blob URL 撤掉再走。那是還沒被認領的人的名片,登出之後這個分頁
        不該還握著看得見的內容 —— 而 blob URL 只要沒 revoke 就一直能開。 */
     revokePendPhotos(null);
@@ -4010,12 +4146,17 @@
        同一個範圍只讓一個分頁自動存草稿,見 startTabGuard()。 */
     lockDraftScope();
     startTabGuard();
+    /* 秒開:有上次的資料就先畫(編輯區暫時 inert),最新版回來再整份重畫 */
+    paintFromCache();
     try{
       await loadData();
     }catch(e){
+      setSyncing(false);
+      saveState.textContent = "就緒";
       main.innerHTML = '<div class="adm-card">載入資料失敗，請重新整理頁面。<br><small>' + esc(String(e && e.message || e)) + '</small></div>';
       return;
     }
+    if(syncing){ setSyncing(false); saveState.textContent = "就緒"; }
     tryLoadDraft();
     fixSelected();
     renderAll(); validate();

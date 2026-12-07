@@ -113,6 +113,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tests/company-admin-browser.test.mjs
 
+      - name: 驗證後台秒開(平行讀檔、先畫快取、同步前不能編輯、登出清快取)
+        if: ${{ !cancelled() }}
+        run: node tests/admin-fast-load-browser.test.mjs
+
       - name: 驗證開站彈出廣告(時機、關閉、每天一次、檔期、手機)
         if: ${{ !cancelled() }}
         run: node tests/popup-ad-browser.test.mjs
