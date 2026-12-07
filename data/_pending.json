@@ -44,5 +44,60 @@
       "products": []
     },
     "photoWarnings": []
+  },
+  {
+    "pid": "p_mxcy6asu939u",
+    "at": "2026-12-07T07:27:02.190Z",
+    "name": "劉仲耕",
+    "title": "工程顧問設計施工統包",
+    "company": "富岳工程顧問有限公司",
+    "services": [
+      "工程設計及施工統包"
+    ],
+    "targets": [
+      "工程專業工班、工程材料廠商"
+    ],
+    "have": [
+      "工程相關專業技師人脈"
+    ],
+    "want": [
+      "工程及不動產相關"
+    ],
+    "tagline": [
+      "我是水土保持工程顧問公司代表劉仲耕，可提供專業工程設計服務",
+      "舉凡土木水保工程設計及建築土木整合統包施工都可提供服務",
+      "強調誠信品質及提供整套的規劃設計到施工專業服務是我們能給客戶的保證",
+      "仲耕需要的引薦是",
+      "工程配合專業工班、工程材料廠商",
+      "設計施工步步深耕，品質承諾代代傳承"
+    ],
+    "business_items": "工程技術顧問、不動產開發",
+    "website": "",
+    "image": "",
+    "card": "",
+    "products": [],
+    "photoRefs": {
+      "image": {
+        "key": "pending/p_mxcy6asu939u/image-6024b8dd2987c82f.webp",
+        "mime": "image/webp",
+        "bytes": 83194,
+        "sha256": "6024b8dd2987c82fc8a9a0ae2d314c49eec2559adb040f7f6dd89e682300e146"
+      },
+      "card": {
+        "key": "pending/p_mxcy6asu939u/card-34e41f84a87a7b6c.jpg",
+        "mime": "image/jpeg",
+        "bytes": 142144,
+        "sha256": "34e41f84a87a7b6c6a76b64bb2d9d8c4aa30a0927465d2a11f7068669a982a1f"
+      },
+      "products": [
+        {
+          "key": "pending/p_mxcy6asu939u/product-0-d5d1cf869b74117e.jpg",
+          "mime": "image/jpeg",
+          "bytes": 189529,
+          "sha256": "d5d1cf869b74117e63cdd78e1ea57ad82c2addc1b6862ad1b2172c41e02f8755"
+        }
+      ]
+    },
+    "photoWarnings": []
   }
 ]
