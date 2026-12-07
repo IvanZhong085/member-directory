@@ -2009,6 +2009,39 @@ const GROUPS = [
         "claimedFrom": "p_mtiouthdee3z",
         "updatedAt": "2026-10-08T06:08:36.907Z",
         "companyPosition": "創辦人"
+      },
+      {
+        "id": "g4_m_mxdbfv3w1jsq",
+        "number": "",
+        "name": "蔡妤蓁",
+        "title": "中小企業數位轉型",
+        "services": [
+          "政府計畫承辦",
+          "企業教育訓練",
+          "企業常年顧問",
+          "數位管理系統"
+        ],
+        "targets": [
+          "30人以上中南部中小企業 (製造業者)"
+        ],
+        "have": [
+          "我有400家中南部中小企業二代名單",
+          "我有適合推薦給製造業者的政府資源",
+          "我有每年至少辦理50場實體活動的經驗",
+          "我有認識多個執行政府計畫的法人單位",
+          "我有認識多個產業公協會"
+        ],
+        "want": [],
+        "tagline": [],
+        "image": "g4_m_mxdbfv3w1jsq_x_912b883355.jpg",
+        "card": "g4_m_mxdbfv3w1jsq_card_a970d2436a.jpg",
+        "products": [],
+        "company": "購威經濟股份有限公司",
+        "business_items": "政府計畫承辦\n企業教育訓練\n企業常年顧問\n數位管理系統",
+        "website": "https://www.digiksp.com/",
+        "dataIssue": true,
+        "claimedFrom": "p_mx31mk1h2wn",
+        "updatedAt": "2026-12-07T13:38:24.027Z"
       }
     ],
     "id": "g4",
@@ -2316,6 +2349,43 @@ const GROUPS = [
         "website": "",
         "dataIssue": false,
         "updatedAt": "2026-10-28T23:41:54.392Z"
+      },
+      {
+        "id": "g11_m_mxdbg0w4r44",
+        "number": "",
+        "name": "劉仲耕",
+        "title": "工程顧問設計施工統包",
+        "services": [
+          "工程設計及施工統包"
+        ],
+        "targets": [
+          "工程專業工班、工程材料廠商"
+        ],
+        "have": [
+          "工程相關專業技師人脈"
+        ],
+        "want": [
+          "工程及不動產相關"
+        ],
+        "tagline": [
+          "我是水土保持工程顧問公司代表劉仲耕，可提供專業工程設計服務",
+          "舉凡土木水保工程設計及建築土木整合統包施工都可提供服務",
+          "強調誠信品質及提供整套的規劃設計到施工專業服務是我們能給客戶的保證",
+          "仲耕需要的引薦是",
+          "工程配合專業工班、工程材料廠商",
+          "設計施工步步深耕，品質承諾代代傳承"
+        ],
+        "image": "g11_m_mxdbg0w4r44_x_6024b8dd29.webp",
+        "card": "g11_m_mxdbg0w4r44_card_34e41f84a8.jpg",
+        "products": [
+          "g11_m_mxdbg0w4r44_p1_d5d1cf869b.jpg"
+        ],
+        "company": "富岳工程顧問有限公司",
+        "business_items": "工程技術顧問、不動產開發",
+        "website": "",
+        "dataIssue": true,
+        "claimedFrom": "p_mxcy6asu939u",
+        "updatedAt": "2026-12-07T13:38:39.666Z"
       }
     ],
     "id": "g11",
