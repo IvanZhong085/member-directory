@@ -107,7 +107,7 @@ async function fetchWithTimeout(url, opts, ms){
 function corsHeaders(env){
   return {
     "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN || "",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
@@ -413,7 +413,10 @@ async function handlePing(request, env){
            /* 最近刪除的夥伴(/recycle-*)。回收區也在同一個 R2 bucket(recycle/),理由同上:
               跟著 binding 走。後台看到 false 就不記、也不顯示那一區 —— 否則每次發布後都會
               打一次注定 503 的請求,還跳出「沒有記進回收區」的警告。 */
-           recycle: !!env.PENDING_IMAGES } };
+           recycle: !!env.PENDING_IMAGES,
+           /* 領先即時上線(R2 live snapshot + /live + /live-img/*)與批次讀取(/read paths)。 */
+           live: !!env.PENDING_IMAGES,
+           batchRead: true } };
   /* 收件讀的是哪一個公開網站(非機密)。checkMemberUpdateForm 拿它和 site-config.js 的
      SITE_BASE 比對 —— 網站換了網址卻沒設 SITE_BASE 時,Worker 會讀到舊站或 404,
      而那種失敗只會表現成「每一筆都 group_not_found」,很難從錯誤碼猜到原因。 */
@@ -605,7 +608,8 @@ async function ghHead(env, headers, branch){
   if(!commit.ok) return commit;
   const treeSha = commit.data && commit.data.tree && commit.data.tree.sha;
   if(!treeSha) return { ok:false, error:"github_write_failed" };
-  return { ok:true, commitSha, treeSha };
+  const parentSha = (commit.data && Array.isArray(commit.data.parents) && commit.data.parents[0] && commit.data.parents[0].sha) || "";
+  return { ok:true, commitSha, treeSha, parentSha };
 }
 
 /* 一次拿到某棵 tree 底下所有檔案的 blob sha(路徑 → sha)。
@@ -644,17 +648,35 @@ async function ghTreeMap(env, headers, treeSha){
      的修改。那是我為了省子請求引進的 bug,比原本的預算問題嚴重得多。
      現在 JSON 根本不進這裡,而圖片以內容雜湊當 key —— 內容不同必然是不同的 key。 */
 async function ghCreateBlobs(env, headers, files, cache){
+  const targets = files.filter(f => !f.remove && !f.path.startsWith("data/"));
+  if(!targets.length) return { ok:true, blobShas: {} };
+  const digests = await Promise.all(targets.map(f => sha256Hex(b64ToBytes(f.contentB64))));
   const byPath = {};
-  for(const f of files){
-    if(f.remove || f.path.startsWith("data/")) continue;
-    const digest = await sha256Hex(b64ToBytes(f.contentB64));
-    if(cache && cache[digest]){ byPath[f.path] = cache[digest]; continue; }
-    const blob = await ghJson(env, headers, "git/blobs", {
-      method:"POST", body: JSON.stringify({ content: f.contentB64, encoding:"base64" }),
-    });
-    if(!blob.ok) return blob;
-    byPath[f.path] = blob.data.sha;
-    if(cache) cache[digest] = blob.data.sha;
+  const toUpload = [];
+  const seenDigest = new Map();
+  for(let i = 0; i < targets.length; i++){
+    const f = targets[i], d = digests[i];
+    if(cache && cache[d]){ byPath[f.path] = cache[d]; continue; }
+    if(!seenDigest.has(d)){
+      seenDigest.set(d, [f.path]);
+      toUpload.push({ digest: d, contentB64: f.contentB64 });
+    }else{
+      seenDigest.get(d).push(f.path);
+    }
+  }
+  if(toUpload.length){
+    const results = await Promise.all(toUpload.map(u =>
+      ghJson(env, headers, "git/blobs", {
+        method:"POST", body: JSON.stringify({ content: u.contentB64, encoding:"base64" }),
+      })
+    ));
+    for(let i = 0; i < results.length; i++){
+      const blob = results[i];
+      if(!blob.ok) return blob;
+      const d = toUpload[i].digest;
+      if(cache) cache[d] = blob.data.sha;
+      for(const p of seenDigest.get(d)) byPath[p] = blob.data.sha;
+    }
   }
   return { ok:true, blobShas: byPath };
 }
@@ -1155,15 +1177,22 @@ async function handleRead(request, env){
   }
   const headers = await ghHeaders(env);
   const files = {};
-  for(const p of paths){
+  const results = await Promise.all(paths.map(async p => {
     const r = await ghReadFile(env, headers, p);
-    if(!r.ok) return json(env, { ok:false, error:r.error, path:p, status:r.status }, 502);
-    files[p] = r.bytes === null ? { exists:false } : {
-      exists:true,
-      text: new TextDecoder().decode(r.bytes),
-      hash: await sha256Hex(r.bytes),   // 內容雜湊:給草稿的三方比較用
-      blobSha: r.sha,                   // git blob sha:給發布時的版本檢查用(省掉逐檔重讀)
+    if(!r.ok) return { p, err: r };
+    return {
+      p,
+      data: r.bytes === null ? { exists:false } : {
+        exists:true,
+        text: new TextDecoder().decode(r.bytes),
+        hash: await sha256Hex(r.bytes),   // 內容雜湊:給草稿的三方比較用
+        blobSha: r.sha,                   // git blob sha:給發布時的版本檢查用(省掉逐檔重讀)
+      },
     };
+  }));
+  for(const item of results){
+    if(item.err) return json(env, { ok:false, error:item.err.error, path:item.p, status:item.err.status }, 502);
+    files[item.p] = item.data;
   }
   return json(env, { ok:true, files });
 }
@@ -1671,8 +1700,16 @@ async function handleClaim(request, env){
          刪除失敗**不回滾**(commit 是對的,網站資料正確),留下的孤兒由 bucket 的
          lifecycle rule 在 30 天內清掉。 */
       const left = await deletePendingImages(env, usedKeys);
-      return json(env, { ok:true, memberId, group:code, pending:list.length, commit:r.commitSha,
-                         warnings, orphanKeys: left.length || undefined });
+      const live = await updateLiveSnapshot(env, {
+        files, remove: [],
+        commitSha: r.commitSha, baseCommitSha: r.baseCommitSha,
+        treeMap: r.treeMap, newBlobShas: r.newBlobShas,
+      });
+      const out = { ok:true, memberId, group:code, pending:list.length, commit:r.commitSha,
+                    warnings, orphanKeys: left.length || undefined, liveUpdated: live.liveUpdated === true };
+      if(live.version) out.liveVersion = live.version;
+      if(live.livePending) out.livePending = true;
+      return json(env, out);
     }
     /* 別人在我們讀完之後動過待認領區或這一組 → 重讀重試。
        重讀之後那筆很可能已經不在了,於是回到上面的 already_claimed —— 這正是我們要的
@@ -1766,8 +1803,16 @@ async function handlePublish(request, env){
     message: "更新會員名錄・" + label + by,
   });
   if(!r.ok) return json(env, r.body, r.status);
-  return json(env, { ok:true, filesWritten: fileList.length, newHashes: r.newHashes,
-                     newBlobShas: r.newBlobShas, commit: r.commitSha });
+  const live = await updateLiveSnapshot(env, {
+    files: fileList, remove: removePaths.list,
+    commitSha: r.commitSha, baseCommitSha: r.baseCommitSha,
+    treeMap: r.treeMap, newBlobShas: r.newBlobShas,
+  });
+  const out = { ok:true, filesWritten: fileList.length, newHashes: r.newHashes,
+                newBlobShas: r.newBlobShas, commit: r.commitSha, liveUpdated: live.liveUpdated === true };
+  if(live.version) out.liveVersion = live.version;
+  if(live.livePending) out.livePending = true;
+  return json(env, out);
 }
 
 /* 這次發布動到什麼,寫進 commit 訊息 */
@@ -1844,7 +1889,7 @@ async function verifyVersions(env, headers, o){
 
 /* 提交之後,_index 列到的每個代號都必須有對應的分組檔存在。 */
 async function checkIndexInvariant(env, headers, o){
-  const { files, remove, treeMap, ref } = o;
+  const { files, remove, treeMap, ref, indexText } = o;
   const idxFile = files.find(f => f.path === "data/_index.json");
   const removals = new Set(remove || []);
   const touchesGroups = removals.size > 0 || files.some(f => /^data\/[a-z0-9]{1,8}\.json$/.test(f.path));
@@ -1854,6 +1899,8 @@ async function checkIndexInvariant(env, headers, o){
   if(idxFile){
     try{ idxText = new TextDecoder().decode(b64ToBytes(idxFile.contentB64)); }
     catch(e){ return { ok:false, status:400, body:{ ok:false, error:"bad_file_content", path:"data/_index.json" } }; }
+  } else if(typeof indexText === "string"){
+    idxText = indexText;
   } else {
     const r = await ghReadFile(env, headers, "data/_index.json", ref);
     if(!r.ok || r.bytes === null){
@@ -1884,7 +1931,7 @@ async function checkIndexInvariant(env, headers, o){
 }
 
 /* 逐檔版本比對 + 單一 commit 寫入,ref 被搶就重讀重試。
-   回傳 { ok:true, newHashes, commitSha } 或 { ok:false, body, status }。
+   回傳 { ok:true, newHashes, commitSha, baseCommitSha, treeMap } 或 { ok:false, body, status }。
    opts.maxTries(選填,1–3,沒傳就是 3):夥伴資料更新的套用一律傳 1 —— 每次呼叫只讀一次
    head、只提交一次,重試交給外層的「輪」(handleMemberUpdateApply)。外層每一輪還要重讀
    組檔、重新比對審核者看到的值,這件事 commitWithVersionCheck 自己做不到;兩層各自重試 3 次
@@ -1893,22 +1940,26 @@ async function commitWithVersionCheck(env, headers, opts){
   const { files, remove, baseHashes, sess, message } = opts;
   const branch = env.GH_BRANCH || "main";
   /* 子請求預算:N 個 blob(只做一次)+ 每次嘗試:總管理員最多 8 個、組長最多 10 個
-     (head 2、tree 1、組長代號檢查 1–2、_index 不變式 1–2、tree/commit/ref 3),
+     (head 2、tree 1、組長代號檢查 0–2、_index 不變式 0–2、tree/commit/ref 3),
      見 MAX_FILES_PER_REQUEST */
   const MAX_TRIES = Math.max(1, Math.min(3, opts.maxTries || 3));
 
   const { baseBlobShas, assetPaths } = opts;
-  /* 先把圖片的 blob 建好(以內容雜湊快取,重試不必重建)。
-     data/*.json 不在這裡 —— 它們每次都用當下的內容內聯進 tree。 */
-  const made = await ghCreateBlobs(env, headers, files, opts.blobCache);
-  if(!made.ok) return { ok:false, status:502, body:{ ok:false, error:made.error, status:made.status } };
+  const indexCache = opts.indexCache || {};
+  let made = null;
 
   for(let attempt = 0; ; attempt++){
     /* ★★ 順序很重要:先取 head,之後**所有**讀取都釘在 head.commitSha 這個快照上 ★★
-       原本 groupInternalId() 跑在 ghHead() 之前,讀的是移動中的 main。於是會出現:
-       組長的代號檢查在「改名前」通過、而 commit 建在「改名後」的 head 上 —— 兩邊都
-       回報成功,但成員卡寫進了正式名錄不會讀取的孤兒檔,而申請已經從待認領區消失。 */
-    const head = await ghHead(env, headers, branch);
+       第一次嘗試時同時並發建立圖片 blob(blob 是內容定址、不碰 ref,不影響快照一致性)。 */
+    let head;
+    if(attempt === 0){
+      const [blobsRes, headRes] = await Promise.all([ghCreateBlobs(env, headers, files, opts.blobCache), ghHead(env, headers, branch)]);
+      if(!blobsRes.ok) return { ok:false, status:502, body:{ ok:false, error:blobsRes.error, status:blobsRes.status } };
+      made = blobsRes;
+      head = headRes;
+    } else {
+      head = await ghHead(env, headers, branch);
+    }
     if(!head.ok) return { ok:false, status:502, body:{ ok:false, error:head.error, status:head.status } };
     const REF = head.commitSha;
 
@@ -1916,9 +1967,33 @@ async function commitWithVersionCheck(env, headers, opts){
     if(!tm.ok) return { ok:false, status:502, body:{ ok:false, error:tm.error, status:tm.status } };
     const treeMap = tm.map;
 
+    let cachedIndexText;
+    const idxTreeSha = treeMap.get("data/_index.json");
+    const getIndexText = async () => {
+      if(cachedIndexText !== undefined) return { ok: true, text: cachedIndexText };
+      if(indexCache.sha && idxTreeSha && indexCache.sha === idxTreeSha && typeof indexCache.text === "string"){
+        cachedIndexText = indexCache.text;
+        return { ok: true, text: cachedIndexText };
+      }
+      const r = await ghReadFile(env, headers, "data/_index.json", REF);
+      if(!r.ok || r.bytes === null) return { ok: false, r };
+      cachedIndexText = new TextDecoder().decode(r.bytes);
+      if(idxTreeSha){ indexCache.sha = idxTreeSha; indexCache.text = cachedIndexText; }
+      return { ok: true, text: cachedIndexText };
+    };
+
     /* 組長的分組代號是否仍在 _index 裡（用同一個快照讀）。 */
     if(sessionRole(sess) === "leader" && (files.some(f => f.path.startsWith("data/")) || (remove||[]).length)){
-      const gid = await groupInternalId(env, headers, sess.g, REF);
+      const gotIdx = await getIndexText();
+      let gid = null;
+      if(gotIdx.ok){
+        try{
+          const idx = JSON.parse(gotIdx.text);
+          const want = String(sess.g == null ? "" : sess.g).trim().toLowerCase();
+          const hit = Array.isArray(idx) && want ? idx.find(e => e && typeof e.code === "string" && e.code.trim().toLowerCase() === want) : null;
+          gid = hit && typeof hit.id === "string" && hit.id ? hit.id : null;
+        }catch(e){ gid = null; }
+      }
       if(!gid) return { ok:false, status:409, body:{ ok:false, error:"group_renamed", group: sess.g || "" } };
       // images/ 附件的跨組授權也要用同一個快照,理由同上
       for(const p of (assetPaths || [])){
@@ -1937,7 +2012,13 @@ async function commitWithVersionCheck(env, headers, opts){
        原本這個不變式只活在前端的送出順序裡,伺服器端完全沒有守 —— 直接呼叫 /publish
        送一份列出 X 的 _index,就能建出一個**永久無效**的 commit:之後 build-data.mjs
        每次都 throw,整條產線停住,而前台凍結在舊版且沒有任何告警。 */
-    const bad = await checkIndexInvariant(env, headers, { files, remove, treeMap, ref:REF });
+    const idxFile = files.find(f => f.path === "data/_index.json");
+    const touchesGroups = (remove || []).length > 0 || files.some(f => /^data\/[a-z0-9]{1,8}\.json$/.test(f.path));
+    if(!idxFile && touchesGroups){
+      const gotIdx = await getIndexText();
+      if(!gotIdx.ok) return { ok:false, status:503, body:{ ok:false, error:"version_check_failed", path:"data/_index.json" } };
+    }
+    const bad = await checkIndexInvariant(env, headers, { files, remove, treeMap, ref:REF, indexText: cachedIndexText });
     if(bad) return bad;
 
     const payload = files.map(f => ({ path:f.path, contentB64:f.contentB64 }))
@@ -1956,7 +2037,7 @@ async function commitWithVersionCheck(env, headers, opts){
       for(const f of files){
         if(f.path.startsWith("data/")) newBlobShas[f.path] = await gitBlobSha(b64ToBytes(f.contentB64));
       }
-      return { ok:true, newHashes, newBlobShas, commitSha: res.commitSha };
+      return { ok:true, newHashes, newBlobShas, commitSha: res.commitSha, baseCommitSha: head.commitSha, treeMap };
     }
     /* ref 在我們讀 head 之後被別人推進了。這一次的 commit 完全沒有生效(ref 沒動),
        所以重讀重試是安全的 —— 重試時會重新比對各檔雜湊,真的有人改到同一個檔就會
@@ -2339,10 +2420,10 @@ async function readIndexMap(env, headers){
   const r = await ghReadFile(env, headers, "data/_index.json");
   if(!r.ok) return { ok:false, error:r.error, status:r.status };
   if(r.bytes === null) return { ok:false, error:"index_unreadable" };
-  let arr;
-  try{ arr = JSON.parse(new TextDecoder().decode(r.bytes)); }catch(e){ return { ok:false, error:"index_unreadable" }; }
+  let text, arr;
+  try{ text = new TextDecoder().decode(r.bytes); arr = JSON.parse(text); }catch(e){ return { ok:false, error:"index_unreadable" }; }
   const map = indexMapFrom(arr);
-  return map ? { ok:true, map } : { ok:false, error:"index_unreadable" };
+  return map ? { ok:true, map, sha: r.sha, text } : { ok:false, error:"index_unreadable" };
 }
 /* 只有收件用這支:讀公開網站,不打 GitHub API(理由見本段開頭)。 */
 async function readIndexMapSite(env){
@@ -3029,14 +3110,16 @@ async function handleMemberUpdateApply(request, env){
             assetPaths 交給 commitWithVersionCheck 用同一個快照檢查:組長只能寫自己那組的檔名前綴。 */
       const used = new Set([next.image, next.card].concat(Array.isArray(next.products) ? next.products : []));
       const imgFiles = got.files.filter(x => used.has(x.name)).map(x => ({ path:x.path, contentB64:x.contentB64 }));
+      const commitFiles = imgFiles.concat([{ path:dataPath, contentB64: bytesToB64(bytes) }]);
       const r = await commitWithVersionCheck(env, headers, {
-        files: imgFiles.concat([{ path:dataPath, contentB64: bytesToB64(bytes) }]), remove: [],
+        files: commitFiles, remove: [],
         baseHashes:{}, baseBlobShas:{ [dataPath]: read.sha }, blobCache, assetPaths: imgFiles.map(x => x.path), sess,
+        indexCache: idx.sha ? { sha: idx.sha, text: idx.text } : undefined,
         maxTries: 1,
         message: "夥伴資料更新：" + str(member.name, 80) + "（" + code + "・" + who + "）",
       });
       // h.
-      if(r.ok){ committed = { r, warnings, dataIssueCleared }; break; }
+      if(r.ok){ committed = { r, warnings, dataIssueCleared, commitFiles }; break; }
       const e = r.body && r.body.error;
       if(e === "stale_base" || e === "busy_retry_later"){ last = r; continue; }
       /* ref PATCH 的回應不是 2xx 或逾時:GitHub 端可能其實已經更新了 ref。
@@ -3061,11 +3144,18 @@ async function handleMemberUpdateApply(request, env){
   /* commit 成功之後才刪請求與照片(一次 delete)。刪除失敗**不回滾**(網站資料是對的),回 cleanupFailed;
      同時把鎖解開 —— 否則這一筆要卡 10 分鐘,後台按「已處理」或再按「套用」都只會看到「處理中」。
      解開之後再按套用,會在 7c 被 lastUpdateFrom 攔下並清掉。 */
+  const live = await updateLiveSnapshot(env, {
+    files: committed.commitFiles, remove: [],
+    commitSha: committed.r.commitSha, baseCommitSha: committed.r.baseCommitSha,
+    treeMap: committed.r.treeMap, newBlobShas: committed.r.newBlobShas, skipPrune: true,
+  });
   let cleanupFailed = false;
   try{ await deleteUpdateObjects(env, cleanupKeys); }
   catch(e){ cleanupFailed = true; await unlock(); }
   const out = { ok:true, memberId:req.memberId, code, commit: committed.r.commitSha, applied: active.concat(activePhotos),
-                dataIssueCleared: committed.dataIssueCleared, warnings: committed.warnings };
+                dataIssueCleared: committed.dataIssueCleared, warnings: committed.warnings, liveUpdated: live.liveUpdated === true };
+  if(live.version) out.liveVersion = live.version;
+  if(live.livePending) out.livePending = true;
   if(cleanupFailed) out.cleanupFailed = true;
   return json(env, out);
 }
@@ -3431,13 +3521,15 @@ async function handleRecycleRestore(request, env){
       if(bytes.length > MAX_DATA_BYTES) return json(env, { ok:false, error:"data_too_large", size:bytes.length, max:MAX_DATA_BYTES }, 413);
 
       // 每一輪只提交一次。版本基準是這一輪讀到的 blob sha
+      const committedB64 = bytesToB64(bytes);
       const r = await commitWithVersionCheck(env, headers, {
-        files: [{ path:dataPath, contentB64: bytesToB64(bytes) }], remove: [],
+        files: [{ path:dataPath, contentB64: committedB64 }], remove: [],
         baseHashes:{}, baseBlobShas:{ [dataPath]: read.sha }, blobCache:{}, assetPaths: [], sess,
+        indexCache: idx.sha ? { sha: idx.sha, text: idx.text } : undefined,
         maxTries: 1,
         message: "救回刪除的夥伴：" + name + "（" + code + "・" + who + "）",
       });
-      if(r.ok){ committed = r; break; }
+      if(r.ok){ committed = Object.assign({ committedB64 }, r); break; }
       const e = r.body && r.body.error;
       if(e === "stale_base" || e === "busy_retry_later"){ last = r; continue; }
       /* ref PATCH 的回應不是 2xx 或逾時:GitHub 端可能其實已經更新了 ref。
@@ -3456,9 +3548,16 @@ async function handleRecycleRestore(request, env){
     return json(env, { ok:false, error:"restore_uncertain", cause:"exception" }, 502);
   }
 
+  const live = await updateLiveSnapshot(env, {
+    files: [{ path: dataPath, contentB64: committed.committedB64 }], remove: [],
+    commitSha: committed.commitSha, baseCommitSha: committed.baseCommitSha,
+    treeMap: committed.treeMap, newBlobShas: committed.newBlobShas, skipPrune: true,
+  });
   let cleanupFailed = false;
   try{ await env.PENDING_IMAGES.delete(key); }catch(e){ cleanupFailed = true; }
-  const out = { ok:true, id:memberId, name, code, commit: committed.commitSha };
+  const out = { ok:true, id:memberId, name, code, commit: committed.commitSha, liveUpdated: live.liveUpdated === true };
+  if(live.version) out.liveVersion = live.version;
+  if(live.livePending) out.livePending = true;
   if(cleanupFailed) out.cleanupFailed = true;
   return json(env, out);
 }
@@ -3634,6 +3733,376 @@ async function handleViews(request, env){
   return json(env, { ok:true, count:n });
 }
 
+/* ══ 即時上線層（R2 Live Overlay：<5 秒公開更新）═══════════════════════════
+   發布後 GitHub Actions 重算 data.js + Pages 部署通常要 60–80 秒；期間前台改問這裡的
+   GET /live，拿到剛寫進 R2（PENDING_IMAGES）的 live/snapshot.json 與新圖（/live-img/），
+   不等 Pages 就直接換上最新名單。15 分鐘視窗或靜態 data.js 追上版本後就回 fresh:true，
+   完全退回 GitHub Pages，零額外負擔。R2 故障不影響已寫入 GitHub 的結果。 */
+const LIVE_SNAPSHOT_KEY = "live/snapshot.json";
+const LIVE_IMG_PREFIX = "live/img/";
+const LIVE_WINDOW_MS = 15 * 60 * 1000;
+const LIVE_IMG_TTL_MS = 24 * 60 * 60 * 1000;
+const LIVE_HEAD_MEMO_MS = 15 * 1000;
+const LIVE_GROUP_KEY_ORDER = ["code", "name", "leader", "room", "members", "id", "recruiting"];
+const LIVE_INDEX_KEYS = new Set(["code", "name", "id"]);
+const LIVE_IMG_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.(jpg|jpeg|png|webp)$/;
+const LIVE_EXT_MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
+let liveHeadMemo = null;
+
+function isPublicDataPath(p){
+  return p === "data/_index.json" || /^data\/[a-z0-9]{1,8}\.json$/.test(p);
+}
+function liveImgMime(name){
+  const ext = String(name || "").split(".").pop().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(LIVE_EXT_MIME, ext) ? LIVE_EXT_MIME[ext] : "";
+}
+function assembleGroupsForLive(indexArr, bodyByPath){
+  if(!Array.isArray(indexArr)) return null;
+  const groups = [];
+  for(const entry of indexArr){
+    if(!entry || typeof entry !== "object") continue;
+    const code = String(entry.code || "").trim();
+    if(!code) continue;
+    const p = "data/" + code.toLowerCase() + ".json";
+    const body = bodyByPath[p];
+    if(!body || typeof body !== "object") return null;
+    const g = {};
+    for(const k of LIVE_GROUP_KEY_ORDER){
+      g[k] = LIVE_INDEX_KEYS.has(k) ? (entry[k] ?? "") : (body[k] ?? (k === "members" || k === "recruiting" ? [] : ""));
+    }
+    groups.push(g);
+  }
+  return groups;
+}
+function serializeDataJsForLive(groups){
+  return "// 會員名錄資料檔 — 由後台編輯器 admin.html 產生/更新\n" +
+         "// 直接用文字編輯器修改也可以；欄位說明見 README.md\n" +
+         "const GROUPS = " + JSON.stringify(groups, null, 2) + ";\n" +
+         "if (typeof module !== 'undefined') { module.exports = GROUPS; }\n";
+}
+async function computeLiveVersion(groups){
+  const bytes = new TextEncoder().encode(serializeDataJsForLive(groups));
+  return (await sha256Hex(bytes)).slice(0, 8);
+}
+function liveJson(env, data, status){
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: Object.assign({ "Content-Type": "application/json", "Cache-Control": "no-store" }, corsHeaders(env)),
+  });
+}
+function checkLiveMatchesHead(snap, treeMap){
+  if(!snap || !snap.blobShas || typeof snap.blobShas !== "object") return false;
+  let pubCount = 0;
+  for(const [p, sha] of treeMap.entries()){
+    if(!isPublicDataPath(p)) continue;
+    pubCount++;
+    if(snap.blobShas[p] !== sha) return false;
+  }
+  return pubCount === Object.keys(snap.blobShas).length;
+}
+
+async function updateLiveSnapshot(env, opts){
+  if(!env.PENDING_IMAGES) return { liveUpdated: false };
+  const files = Array.isArray(opts && opts.files) ? opts.files : [];
+  const remove = Array.isArray(opts && opts.remove) ? opts.remove : [];
+  const touchesPublic = files.some(f => f && !f.remove && isPublicDataPath(f.path)) || remove.some(isPublicDataPath);
+  if(!touchesPublic) return { liveUpdated: false };
+
+  try{
+    const now = Date.now();
+    const imgUploads = [];
+    for(const f of files){
+      if(!f || f.remove || !f.path || !f.path.startsWith("images/") || !f.contentB64) continue;
+      const name = f.path.slice("images/".length);
+      if(!LIVE_IMG_NAME_RE.test(name)) continue;
+      const mime = liveImgMime(name);
+      if(!mime) continue;
+      imgUploads.push({ name, mime, bytes: b64ToBytes(f.contentB64) });
+    }
+    const newImgs = [];
+    if(imgUploads.length){
+      const results = await Promise.allSettled(imgUploads.map(img =>
+        env.PENDING_IMAGES.put(LIVE_IMG_PREFIX + img.name, img.bytes, { httpMetadata: { contentType: img.mime } })
+      ));
+      results.forEach((r, i) => { if(r.status === "fulfilled") newImgs.push({ name: imgUploads[i].name, at: now }); });
+    }
+
+    const expectedShas = {};
+    if(opts.treeMap && typeof opts.treeMap.entries === "function"){
+      for(const [p, sha] of opts.treeMap.entries()){
+        if(isPublicDataPath(p)) expectedShas[p] = sha;
+      }
+    }
+    for(const p of remove) if(isPublicDataPath(p)) delete expectedShas[p];
+    const committedTexts = {};
+    for(const f of files){
+      if(!f || f.remove || !isPublicDataPath(f.path) || !f.contentB64) continue;
+      if(opts.newBlobShas && opts.newBlobShas[f.path]) expectedShas[f.path] = opts.newBlobShas[f.path];
+      committedTexts[f.path] = new TextDecoder().decode(b64ToBytes(f.contentB64));
+    }
+
+    const existingObj = await env.PENDING_IMAGES.get(LIVE_SNAPSHOT_KEY);
+    let existing = null;
+    if(existingObj){
+      try{ existing = await existingObj.json(); }catch(e){ existing = null; }
+    }
+
+    const expiredKeys = [];
+    const imgMap = new Map();
+    if(existing && Array.isArray(existing.liveImages)){
+      for(const item of existing.liveImages){
+        if(!item || typeof item.name !== "string" || !LIVE_IMG_NAME_RE.test(item.name)) continue;
+        if(now - Number(item.at || 0) < LIVE_IMG_TTL_MS) imgMap.set(item.name, Number(item.at));
+        else expiredKeys.push(LIVE_IMG_PREFIX + item.name);
+      }
+    }
+    for(const ni of newImgs) imgMap.set(ni.name, ni.at);
+    const liveImages = [...imgMap.entries()].map(([name, at]) => ({ name, at }));
+
+    if(existing && !existing.pendingRebuild && existing.parent && existing.parent === opts.commitSha){
+      return { liveUpdated: true, version: existing.version };
+    }
+
+    const canWarmPatch = !!(
+      existing && !existing.pendingRebuild && Array.isArray(existing.groups) && existing.blobShas &&
+      typeof existing.blobShas === "object" && (
+        (existing.commit && opts.baseCommitSha && existing.commit === opts.baseCommitSha) ||
+        Object.keys(expectedShas).every(p => Object.prototype.hasOwnProperty.call(committedTexts, p) || existing.blobShas[p] === expectedShas[p])
+      )
+    );
+
+    if(canWarmPatch){
+      let indexArr = null;
+      if(Object.prototype.hasOwnProperty.call(committedTexts, "data/_index.json")){
+        try{ indexArr = JSON.parse(committedTexts["data/_index.json"]); }catch(e){ indexArr = null; }
+      } else {
+        indexArr = existing.groups.map(g => ({ code: g.code, name: g.name, id: g.id }));
+      }
+      const bodyByPath = {};
+      for(const eg of existing.groups){
+        if(!eg || !eg.code) continue;
+        bodyByPath["data/" + String(eg.code).trim().toLowerCase() + ".json"] = {
+          leader: eg.leader ?? "", room: eg.room ?? "",
+          members: Array.isArray(eg.members) ? eg.members : [],
+          recruiting: Array.isArray(eg.recruiting) ? eg.recruiting : [],
+        };
+      }
+      for(const p of remove) delete bodyByPath[p];
+      let parseOk = !!indexArr;
+      if(parseOk){
+        for(const [p, txt] of Object.entries(committedTexts)){
+          if(p === "data/_index.json") continue;
+          try{ bodyByPath[p] = JSON.parse(txt); }catch(e){ parseOk = false; break; }
+        }
+      }
+      const groups = parseOk ? assembleGroupsForLive(indexArr, bodyByPath) : null;
+      if(groups){
+        const version = await computeLiveVersion(groups);
+        const superseded = [existing.version].concat(Array.isArray(existing.superseded) ? existing.superseded : [])
+          .filter((v, i, a) => v && v !== version && a.indexOf(v) === i).slice(0, 12);
+        const snap = {
+          v: 1, commit: opts.commitSha, parent: opts.baseCommitSha || "", at: now,
+          version, superseded, blobShas: expectedShas, liveImages, groups,
+        };
+        const putRes = await env.PENDING_IMAGES.put(LIVE_SNAPSHOT_KEY, JSON.stringify(snap), {
+          httpMetadata: { contentType: "application/json" },
+          onlyIf: { etagMatches: existingObj.etag },
+        });
+        liveHeadMemo = null;
+        if(putRes){
+          if(!opts.skipPrune && expiredKeys.length){
+            try{ await env.PENDING_IMAGES.delete(expiredKeys.length === 1 ? expiredKeys[0] : expiredKeys); }catch(e){}
+          }
+          return { liveUpdated: true, version };
+        }
+        const againObj = await env.PENDING_IMAGES.get(LIVE_SNAPSHOT_KEY);
+        if(againObj){
+          let winner = null;
+          try{ winner = await againObj.json(); }catch(e){}
+          if(winner && !winner.pendingRebuild && winner.parent === opts.commitSha){
+            return { liveUpdated: true, version: winner.version };
+          }
+        }
+      }
+    }
+
+    await env.PENDING_IMAGES.put(LIVE_SNAPSHOT_KEY, JSON.stringify({
+      v: 1, pendingRebuild: true, commit: opts.commitSha, parent: opts.baseCommitSha || "", at: now, liveImages,
+    }), { httpMetadata: { contentType: "application/json" } });
+    liveHeadMemo = null;
+    if(!opts.skipPrune && expiredKeys.length){
+      try{ await env.PENDING_IMAGES.delete(expiredKeys.length === 1 ? expiredKeys[0] : expiredKeys); }catch(e){}
+    }
+    return { liveUpdated: true, livePending: true };
+  }catch(e){
+    return { liveUpdated: false };
+  }
+}
+
+async function rebuildLiveFromHead(env, prevSnap){
+  const headers = await ghHeaders(env);
+  const head = await ghHead(env, headers, env.GH_BRANCH || "main");
+  if(!head.ok) return null;
+  const tm = await ghTreeMap(env, headers, head.treeSha);
+  if(!tm.ok) return null;
+
+  const prevBodies = {};
+  let prevIdx = null;
+  if(prevSnap && !prevSnap.pendingRebuild && prevSnap.blobShas && Array.isArray(prevSnap.groups)){
+    if(prevSnap.blobShas["data/_index.json"] === tm.map.get("data/_index.json")){
+      prevIdx = prevSnap.groups.map(g => ({ code: g.code, name: g.name, id: g.id }));
+    }
+    for(const g of prevSnap.groups){
+      if(!g || !g.code) continue;
+      const p = "data/" + String(g.code).trim().toLowerCase() + ".json";
+      if(prevSnap.blobShas[p] && prevSnap.blobShas[p] === tm.map.get(p)){
+        prevBodies[p] = {
+          leader: g.leader ?? "", room: g.room ?? "",
+          members: Array.isArray(g.members) ? g.members : [],
+          recruiting: Array.isArray(g.recruiting) ? g.recruiting : [],
+        };
+      }
+    }
+  }
+
+  const pubPaths = [];
+  const blobShas = {};
+  for(const [p, sha] of tm.map.entries()){
+    if(!isPublicDataPath(p)) continue;
+    blobShas[p] = sha;
+    if(p === "data/_index.json"){ if(!prevIdx) pubPaths.push(p); }
+    else if(!prevBodies[p]) pubPaths.push(p);
+  }
+
+  const fetched = {};
+  if(pubPaths.length){
+    const res = await Promise.all(pubPaths.map(p => ghReadFile(env, headers, p, head.commitSha)));
+    for(let i = 0; i < pubPaths.length; i++){
+      const r = res[i];
+      if(!r.ok || r.bytes === null) return null;
+      try{ fetched[pubPaths[i]] = JSON.parse(new TextDecoder().decode(r.bytes)); }catch(e){ return null; }
+    }
+  }
+
+  const indexArr = prevIdx || fetched["data/_index.json"];
+  const bodyByPath = Object.assign({}, prevBodies, fetched);
+  delete bodyByPath["data/_index.json"];
+  const groups = assembleGroupsForLive(indexArr, bodyByPath);
+  if(!groups) return null;
+
+  const now = Date.now();
+  const version = await computeLiveVersion(groups);
+  const superseded = (prevSnap && prevSnap.version ? [prevSnap.version] : [])
+    .concat(prevSnap && Array.isArray(prevSnap.superseded) ? prevSnap.superseded : [])
+    .filter((v, i, a) => v && v !== version && a.indexOf(v) === i).slice(0, 12);
+  const liveImages = (prevSnap && Array.isArray(prevSnap.liveImages) ? prevSnap.liveImages : [])
+    .filter(x => x && typeof x.name === "string" && now - Number(x.at || 0) < LIVE_IMG_TTL_MS);
+
+  const snap = {
+    v: 1, commit: head.commitSha, parent: head.parentSha || "", at: now,
+    version, superseded, blobShas, liveImages, groups,
+  };
+  await env.PENDING_IMAGES.put(LIVE_SNAPSHOT_KEY, JSON.stringify(snap), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  liveHeadMemo = { at: now, commitSha: head.commitSha, blobShas };
+  return snap;
+}
+
+async function handleLive(request, env){
+  if(!env.PENDING_IMAGES) return liveJson(env, { ok: true, live: false, fresh: true });
+  const rawV = new URL(request.url).searchParams.get("v") || "";
+  const clientV = /^[A-Za-z0-9]{1,32}$/.test(rawV) ? rawV : "";
+
+  let obj;
+  try{ obj = await env.PENDING_IMAGES.get(LIVE_SNAPSHOT_KEY); }
+  catch(e){ return liveJson(env, { ok: true, live: false, fresh: true }); }
+  if(!obj) return liveJson(env, { ok: true, live: false, fresh: true });
+
+  let snap;
+  try{ snap = await obj.json(); }catch(e){ return liveJson(env, { ok: true, live: false, fresh: true }); }
+  if(!snap) return liveJson(env, { ok: true, live: false, fresh: true });
+
+  if(snap.pendingRebuild){
+    const rebuilt = await rebuildLiveFromHead(env, snap);
+    if(!rebuilt || !Array.isArray(rebuilt.groups)) return liveJson(env, { ok: true, live: false, fresh: true });
+    snap = rebuilt;
+  }
+
+  const now = Date.now();
+  const activeImgs = (Array.isArray(snap.liveImages) ? snap.liveImages : [])
+    .filter(x => x && now - Number(x.at || 0) < LIVE_IMG_TTL_MS).map(x => x.name);
+
+  if(clientV && clientV === snap.version){
+    return liveJson(env, { ok: true, live: true, fresh: true, version: snap.version, liveImages: activeImgs });
+  }
+  if(now - Number(snap.at || 0) >= LIVE_WINDOW_MS){
+    return liveJson(env, { ok: true, live: true, fresh: true, version: snap.version, liveImages: activeImgs });
+  }
+  if(clientV && Array.isArray(snap.superseded) && snap.superseded.includes(clientV)){
+    return liveJson(env, { ok: true, live: true, fresh: false, version: snap.version, at: snap.at,
+      groups: snap.groups, liveImages: activeImgs });
+  }
+
+  /* 陌生的靜態版本在 15 分鐘視窗內:可能是舊 CDN 頁(應推給他 snapshot),也可能是有人直接合併 PR 改了 main。
+     先核對 GitHub HEAD:沒偏離才推 snapshot,若 HEAD 已改過資料則重建並以 HEAD 為準。 */
+  let headChecked = false;
+  if(!env._noLiveMemo && liveHeadMemo && now - liveHeadMemo.at < LIVE_HEAD_MEMO_MS){
+    if(liveHeadMemo.commitSha === snap.commit || checkLiveMatchesHead(snap, new Map(Object.entries(liveHeadMemo.blobShas)))){
+      headChecked = true;
+    }
+  }
+  if(!headChecked){
+    const headers = await ghHeaders(env);
+    const head = await ghHead(env, headers, env.GH_BRANCH || "main");
+    if(head.ok){
+      if(head.commitSha === snap.commit){
+        liveHeadMemo = { at: now, commitSha: head.commitSha, blobShas: snap.blobShas || {} };
+      } else {
+        const tm = await ghTreeMap(env, headers, head.treeSha);
+        if(tm.ok){
+          const blobShas = {};
+          for(const [p, sha] of tm.map.entries()) if(isPublicDataPath(p)) blobShas[p] = sha;
+          liveHeadMemo = { at: now, commitSha: head.commitSha, blobShas };
+          if(!checkLiveMatchesHead(snap, tm.map)){
+            const rebuilt = await rebuildLiveFromHead(env, snap);
+            if(rebuilt && Array.isArray(rebuilt.groups)) snap = rebuilt;
+          }
+        }
+      }
+    }
+  }
+
+  const activeAfter = (Array.isArray(snap.liveImages) ? snap.liveImages : [])
+    .filter(x => x && now - Number(x.at || 0) < LIVE_IMG_TTL_MS).map(x => x.name);
+  if(clientV && clientV === snap.version){
+    return liveJson(env, { ok: true, live: true, fresh: true, version: snap.version, liveImages: activeAfter });
+  }
+  return liveJson(env, { ok: true, live: true, fresh: false, version: snap.version, at: snap.at,
+    groups: snap.groups, liveImages: activeAfter });
+}
+
+async function handleLiveImg(request, env, rawName){
+  let name;
+  try{ name = decodeURIComponent(String(rawName || "")); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
+  if(!LIVE_IMG_NAME_RE.test(name)) return json(env, { ok:false, error:"bad_request" }, 400);
+  const mime = liveImgMime(name);
+  if(!mime) return json(env, { ok:false, error:"bad_request" }, 400);
+  if(!env.PENDING_IMAGES) return json(env, { ok:false, error:"not_found" }, 404);
+  let obj;
+  try{ obj = await env.PENDING_IMAGES.get(LIVE_IMG_PREFIX + name); }
+  catch(e){ return json(env, { ok:false, error:"storage_failed" }, 502); }
+  if(!obj) return json(env, { ok:false, error:"not_found" }, 404);
+  return new Response(await obj.arrayBuffer(), {
+    status: 200,
+    headers: Object.assign({
+      "Content-Type": mime,
+      "Cache-Control": "public, max-age=86400, immutable",
+      "X-Content-Type-Options": "nosniff",
+    }, corsHeaders(env)),
+  });
+}
+
 export default {
   async fetch(request, env){
     // 沒設定 ALLOWED_ORIGIN 就直接回報錯誤，而不是悄悄用空字串「剛好」擋掉跨網域請求——
@@ -3644,7 +4113,7 @@ export default {
     if(!env.ALLOWED_ORIGIN){
       const openCors = {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type",
       };
       if(request.method === "OPTIONS") return new Response(null, { status:204, headers: openCors });
@@ -3653,7 +4122,6 @@ export default {
       });
     }
     if(request.method === "OPTIONS") return new Response(null, { status:204, headers: corsHeaders(env) });
-    if(request.method !== "POST") return json(env, { ok:false, error:"method_not_allowed" }, 405);
 
     /* ALLOWED_ORIGIN 原本只被寫進「回應」的 CORS 標頭 —— 那只能阻止瀏覽器**讀取回應**,
        擋不住請求送達。simple request(Content-Type: text/plain)連預檢都不會發,
@@ -3675,6 +4143,12 @@ export default {
        於是人去查網址、查有沒有部署,查不到真正的原因。回一個帶 CORS 的 JSON,
        至少畫面上會出現看得懂的訊息。 */
     try{
+      if(request.method === "GET"){
+        if(pathname === "/live") return await handleLive(request, env);
+        if(pathname.startsWith("/live-img/")) return await handleLiveImg(request, env, pathname.slice("/live-img/".length));
+        return json(env, { ok:false, error:"method_not_allowed" }, 405);
+      }
+      if(request.method !== "POST") return json(env, { ok:false, error:"method_not_allowed" }, 405);
       if(pathname === "/ping") return await handlePing(request, env);
       if(pathname === "/login") return await handleLogin(request, env);
       if(pathname === "/publish") return await handlePublish(request, env);

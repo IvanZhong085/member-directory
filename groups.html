@@ -6,6 +6,7 @@
 <title>產業小組表｜BNI 雲榮鑽石分會</title>
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://member-directory-relay.retetrhjj123.workers.dev" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
@@ -329,7 +330,7 @@
 <script src="site-config.js?v=3"></script>
 <script src="analytics.js?v=1" defer></script>
 <script src="data.js?v=b501de57"></script>
-<script src="data-fresh.js?v=1"></script>
+<script src="data-fresh.js?v=2"></script>
 <script src="qrcode.js"></script>
 <script src="groups-view.js?v=2"></script>
 <script>
@@ -337,20 +338,13 @@
   "use strict";
   function esc(s){ return (s||"").replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 
-  var total = GROUPS.reduce(function(n,g){ return n + g.members.length; }, 0);
+  var total = 0, internalPages = [], titles = {};
   var requestedMode = new URL(location.href).searchParams.get("view");
   var mode = ["public", "public-large", "public-single"].indexOf(requestedMode) >= 0 ? requestedMode : "internal";
-  var internalPages = GroupSheet.internalPages(GROUPS);
   var requestedPage = Number(new URL(location.href).searchParams.get("page"));
-  var internalPage = Number.isInteger(requestedPage) && requestedPage >= 1 && requestedPage <= internalPages.length ? requestedPage : 1;
+  var internalPage = 1;
   var requestedGroup = new URL(location.href).searchParams.get("group");
-  var groupCode = GROUPS.some(function(g){ return g.code === requestedGroup; }) ? requestedGroup : GROUPS[0].code;
-  var titles = {
-    internal: esc(SITE.ORG_NAME) + "<span class=\"accent\">成交破億</span>產業小組團隊<span class=\"count\">(" + total + ")</span>",
-    public: esc(SITE.ORG_NAME) + " 對外產業小組圖<span class=\"count\">(" + total + ")</span>",
-    "public-large": esc(SITE.ORG_NAME) + "｜產業夥伴",
-    "public-single": "BNI " + esc(SITE.ORG_NAME) + "｜產業小組圖 <span class=\"count\">" + GROUPS.length + " 組・" + total + " 人</span>"
-  };
+  var groupCode = "";
   var modeSelect = document.getElementById("view-mode");
   var groupSelect = document.getElementById("group-select");
   var internalPageSelect = document.getElementById("internal-page-select");
@@ -358,13 +352,28 @@
     var groups = internalPages[index];
     return "第 " + (index + 1) + "／" + internalPages.length + " 張｜" + groups[0].code + "–" + groups[groups.length - 1].code + "｜" + groups.length + " 組";
   }
-  internalPageSelect.innerHTML = internalPages.map(function(groups, i){
-    return '<option value="' + (i + 1) + '">' + esc(internalCaption(i)) + "</option>";
-  }).join("");
-  groupSelect.innerHTML = GROUPS.map(function(g){
-    return '<option value="' + esc(g.code) + '">' + esc(g.code + "／" + g.name) + "</option>";
-  }).join("");
-  document.getElementById("btn-print-all").textContent = "全部 " + GROUPS.length + " 組存 PDF";
+  function syncFromGroups(preserveSelection){
+    total = GROUPS.reduce(function(n,g){ return n + g.members.length; }, 0);
+    internalPages = GroupSheet.internalPages(GROUPS);
+    var curPage = preserveSelection ? internalPage : requestedPage;
+    var curGroup = preserveSelection ? groupCode : requestedGroup;
+    internalPage = Number.isInteger(curPage) && curPage >= 1 && curPage <= internalPages.length ? curPage : 1;
+    groupCode = GROUPS.some(function(g){ return g.code === curGroup; }) ? curGroup : (GROUPS[0] ? GROUPS[0].code : "");
+    titles = {
+      internal: esc(SITE.ORG_NAME) + "<span class=\"accent\">成交破億</span>產業小組團隊<span class=\"count\">(" + total + ")</span>",
+      public: esc(SITE.ORG_NAME) + " 對外產業小組圖<span class=\"count\">(" + total + ")</span>",
+      "public-large": esc(SITE.ORG_NAME) + "｜產業夥伴",
+      "public-single": "BNI " + esc(SITE.ORG_NAME) + "｜產業小組圖 <span class=\"count\">" + GROUPS.length + " 組・" + total + " 人</span>"
+    };
+    internalPageSelect.innerHTML = internalPages.map(function(groups, i){
+      return '<option value="' + (i + 1) + '">' + esc(internalCaption(i)) + "</option>";
+    }).join("");
+    groupSelect.innerHTML = GROUPS.map(function(g){
+      return '<option value="' + esc(g.code) + '">' + esc(g.code + "／" + g.name) + "</option>";
+    }).join("");
+    document.getElementById("btn-print-all").textContent = "全部 " + GROUPS.length + " 組存 PDF";
+  }
+  syncFromGroups(false);
   var status = document.getElementById("public-status");
   var d = new Date(), pad = function(n){ return String(n).padStart(2,"0"); };
   document.getElementById("sheet-date").textContent = d.getFullYear() + " /" + pad(d.getMonth()+1) + "/" + pad(d.getDate());
@@ -539,6 +548,10 @@
     fitGrid(grid);
   }
   render();
+  window.addEventListener("groups-updated", function(){
+    syncFromGroups(true);
+    render();
+  });
   modeSelect.addEventListener("change", function(){
     titles[mode] = document.getElementById("mast-title").innerHTML;
     mode = modeSelect.value;

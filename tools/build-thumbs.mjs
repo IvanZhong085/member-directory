@@ -33,22 +33,39 @@ sharp.cache(false);
 
 mkdirSync(OUT, { recursive: true });
 const wanted = new Set();
+const todo = [];
 let made = 0, kept = 0;
+const force = process.env.FORCE_THUMBS === "1";
+const HASHED_NAME_RE = /_[0-9a-f]{10}\.(jpe?g|png|webp)$/i;
 for(const f of readdirSync(SRC)){
   if(!/\.(jpe?g|png|webp)$/i.test(f)) continue;
   const base = f.replace(/\.[^.]+$/, "");
+  const names = Object.keys(SIZES).map(key => `${base}-${key}.webp`);
+  names.forEach(n => wanted.add(n));
+  if(!force && HASHED_NAME_RE.test(f) && names.every(n => existsSync(join(OUT, n)))){
+    kept += names.length;
+    continue;
+  }
+  todo.push({ f, base });
+}
+
+async function processOne({ f, base }){
   const input = readFileSync(join(SRC, f));
-  for(const [key, w] of Object.entries(SIZES)){
+  await Promise.all(Object.entries(SIZES).map(async ([key, w]) => {
     const name = `${base}-${key}.webp`;
-    wanted.add(name);
     const buf = await sharp(input).rotate()
       .resize({ width: w, withoutEnlargement: true })
       .webp({ quality: key === "s" ? 70 : 72, effort: 6 })
       .toBuffer();
     const out = join(OUT, name);
-    if(existsSync(out) && readFileSync(out).equals(buf)){ kept++; continue; }
+    if(existsSync(out) && readFileSync(out).equals(buf)){ kept++; return; }
     writeFileSync(out, buf); made++;
-  }
+  }));
+}
+
+const CONC = 4;
+for(let i = 0; i < todo.length; i += CONC){
+  await Promise.all(todo.slice(i, i + CONC).map(processOne));
 }
 let removed = 0;
 for(const f of readdirSync(OUT)){

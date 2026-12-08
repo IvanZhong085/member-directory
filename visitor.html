@@ -12,6 +12,7 @@
 <meta property="og:url" content="https://ivanzhong085.github.io/member-directory/visitor.html">
 <meta property="og:image" content="https://ivanzhong085.github.io/member-directory/og-image.png">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://member-directory-relay.retetrhjj123.workers.dev" crossorigin>
 <style>
   :root{
     --red:#C8102E; --red-dark:#A50D26; --red-deep:#7C0A1D;
@@ -280,7 +281,7 @@
 <script src="site-config.js?v=3"></script>
 <script src="analytics.js?v=1" defer></script>
 <script src="data.js?v=b501de57"></script>
-<script src="data-fresh.js?v=1"></script>
+<script src="data-fresh.js?v=2"></script>
 <script>
 (function(){
   "use strict";
@@ -296,10 +297,6 @@
 
   function esc(s){ return (s||"").replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 
-  var total = GROUPS.reduce(function(n,g){ return n + g.members.length; }, 0);
-  document.getElementById("hero-total").textContent = total;
-  document.getElementById("stat-members").textContent = total;
-  document.getElementById("stat-groups").textContent = GROUPS.length;
   if(VISITOR.meetTime) document.getElementById("meet-time").textContent = VISITOR.meetTime;
   if(VISITOR.meetPlace) document.getElementById("meet-place").textContent = VISITOR.meetPlace;
 
@@ -324,17 +321,23 @@
     if(!seats.length) return "";
     return esc(seats.slice(0, 3).join("、")) + (seats.length > 3 ? ' <span class="seats-n">等 ' + seats.length + " 席</span>" : "");
   }
-  var html = "";
-  GROUPS.forEach(function(g){
-    var seats = seatsText(recruitList(g));
-    html += '<a class="gchip" style="--gc:' + groupColor(g.code) + '" href="./#/group/' + encodeURIComponent(g.id) + '">' +
-      '<span class="code">' + esc(g.code || "") + '</span>' +
-      '<span class="name">' + esc(g.name || "") + '</span>' +
-      '<span class="cnt">' + g.members.length + '</span>' +
-      /* seats 放在 cnt 之後:讀屏是照 DOM 順序拼連結名稱,人數緊跟組名才不會像席次的一部分;版面由 grid-row 決定,不受順序影響 */
-      (seats ? '<span class="seats">' + seats + '</span>' : '') + '</a>';
-  });
-  document.getElementById("groups").innerHTML = html;
+  function renderVisitorGroups(){
+    var total = GROUPS.reduce(function(n,g){ return n + g.members.length; }, 0);
+    document.getElementById("hero-total").textContent = total;
+    document.getElementById("stat-members").textContent = total;
+    document.getElementById("stat-groups").textContent = GROUPS.length;
+    var html = "";
+    GROUPS.forEach(function(g){
+      var seats = seatsText(recruitList(g));
+      html += '<a class="gchip" style="--gc:' + groupColor(g.code) + '" href="./#/group/' + encodeURIComponent(g.id) + '">' +
+        '<span class="code">' + esc(g.code || "") + '</span>' +
+        '<span class="name">' + esc(g.name || "") + '</span>' +
+        '<span class="cnt">' + g.members.length + '</span>' +
+        /* seats 放在 cnt 之後:讀屏是照 DOM 順序拼連結名稱,人數緊跟組名才不會像席次的一部分;版面由 grid-row 決定,不受順序影響 */
+        (seats ? '<span class="seats">' + seats + '</span>' : '') + '</a>';
+    });
+    document.getElementById("groups").innerHTML = html;
+  }
 
   /* ── 從名錄帶過來的脈絡 ──
      成員頁帶 ?m=成員id、群組頁帶 ?g=組id、搜尋帶 ?q=關鍵字。找得到就在報名標題下說一句,
@@ -342,7 +345,9 @@
      搜尋頁的席次卡片會同時帶 ?g 與 ?q:來賓是搜了某個關鍵字才點進來的,那個字不能在這裡被吃掉,
      所以組名那句後面接著把關鍵字複述一次。
      只顯示、不送進表單:Google 表單目前沒有對應欄位,之後表單加了欄位再一起帶。 */
-  (function(){
+  function renderVisitorContext(){
+    var old = document.getElementById("cta-context");
+    if(old) old.remove();
     var params = new URLSearchParams(location.search);
     var text = "";
     var mid = params.get("m"), gid = params.get("g"), q = (params.get("q") || "").trim();
@@ -369,7 +374,13 @@
     p.innerHTML = text;
     var h2 = document.querySelector(".cta-box h2");
     h2.parentNode.insertBefore(p, h2.nextSibling);
-  })();
+  }
+  renderVisitorGroups();
+  renderVisitorContext();
+  window.addEventListener("groups-updated", function(){
+    renderVisitorGroups();
+    renderVisitorContext();
+  });
 
   /* 首屏主按鈕:捲到報名區;內嵌表單已開通時順手把游標放進姓名欄,少一次點擊。
      捲動是否平滑交給 CSS 的 scroll-behavior(它會照顧 prefers-reduced-motion),

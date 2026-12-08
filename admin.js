@@ -122,7 +122,10 @@
 
   function utf8ToB64(str){
     const bytes = new TextEncoder().encode(str);
-    let bin = ""; for(const b of bytes) bin += String.fromCharCode(b);
+    let bin = "";
+    for(let i = 0; i < bytes.length; i += 0x8000){
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
     return btoa(bin);
   }
   function b64ToUtf8(b64){
@@ -175,14 +178,30 @@
     /* 不再先等 /ping 問「支不支援 /read」才開始讀(那是多一趟來回):直接讀,
        只有 Worker 明確回「沒有這個端點」(舊版 Worker)時才退回公開網站。 */
     if(session && workerCaps.read !== false){
-      const out = {};
-      try{
-        const got = await Promise.all(paths.map(p => readOneFromWorker(session, p)));
-        paths.forEach((p, i) => { out[p] = got[i]; });
-        return out;
-      }catch(e){
-        // 讀不到就不要靜默改用落後的來源當版本基準 —— 那正是死迴圈的來源
-        if(e.workerError !== "not_found") throw e;
+      if(workerCaps.batchRead === true && paths.length > 1){
+        const res = await workerFetch("/read", { session, paths });
+        if(res && res.ok && res.files){
+          const out = {};
+          paths.forEach(p => {
+            const f = res.files[p];
+            out[p] = (f && f.exists)
+              ? { json: JSON.parse(f.text), text: f.text, hash: f.hash, blobSha: f.blobSha }
+              : null;
+          });
+          return out;
+        }
+        const we = (res && res.ok && !res.files) ? "not_found" : (res && res.error);
+        if(we !== "not_found") throw new Error("read_failed:" + (we || "unknown"));
+      } else {
+        const out = {};
+        try{
+          const got = await Promise.all(paths.map(p => readOneFromWorker(session, p)));
+          paths.forEach((p, i) => { out[p] = got[i]; });
+          return out;
+        }catch(e){
+          // 讀不到就不要靜默改用落後的來源當版本基準 —— 那正是死迴圈的來源
+          if(e.workerError !== "not_found") throw e;
+        }
       }
     }
     if(!pagesFallbackWarned){
@@ -876,7 +895,35 @@
   /* ---------- helpers ---------- */
   const groupById = id => DATA.find(g => g.id === id);
   function esc(s){ return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-  function imgSrc(image){ return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image); }
+  const liveImageSet = new Set();
+  function imgSrc(image){
+    if(/^data:image\//.test(image)) return image;
+    if(liveImageSet.has(image)){
+      const u = loadWorkerUrl();
+      if(u) return u + "/live-img/" + encodeURIComponent(image);
+    }
+    return "images/" + encodeURIComponent(image);
+  }
+  function adminThumbSrc(image){
+    if(/^data:image\//.test(image) || !/\.(jpe?g|png|webp)$/i.test(image)) return imgSrc(image);
+    if(liveImageSet.has(image)){
+      const u = loadWorkerUrl();
+      if(u) return u + "/live-img/" + encodeURIComponent(image);
+    }
+    return "images/t/" + encodeURIComponent(image.replace(/\.[^.]+$/, "") + "-m.webp");
+  }
+  function adminImgAttrs(image, cls){
+    const full = imgSrc(image), src = adminThumbSrc(image);
+    return (cls ? `class="${cls}" ` : "") + `src="${esc(src)}"${src !== full ? ` data-full="${esc(full)}"` : ""} alt="" loading="lazy" decoding="async"`;
+  }
+  document.addEventListener("error", e => {
+    const t = e.target;
+    if(t && t.tagName === "IMG" && t.dataset && t.dataset.full){
+      const f = t.dataset.full;
+      delete t.dataset.full;
+      t.src = f;
+    }
+  }, true);
 
   /* ---------- 修改時間戳 ----------
      任何會改到「成員資料內容」的動作都要呼叫 touch(m):逐欄編輯、換照片/名片/商品照、
@@ -897,7 +944,10 @@
   /* 回傳「會擋下發布的問題」清單。分兩級是刻意的:
      擋下的是會造成**資料靜默損毀**的(代號重複會讓兩組共用同一個檔、id 重複會讓
      前台連結指到錯的人);空姓名、編號重複這類是資料品質提醒,不該擋住人發布。 */
+  let validateTimer = null;
+  function scheduleValidate(){ clearTimeout(validateTimer); validateTimer = setTimeout(validate, 120); }
   function validate(){
+    clearTimeout(validateTimer); validateTimer = null;
     const problems = [];
     const blocking = [];
     const ids = new Map();
@@ -943,15 +993,13 @@
 
   function cropAndResize(file){
     return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = reject;
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = reject;
-        img.onload = () => openCropper(img, resolve);
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
+      const objUrl = URL.createObjectURL(file);
+      const finish = val => { URL.revokeObjectURL(objUrl); resolve(val); };
+      const fail = err => { URL.revokeObjectURL(objUrl); reject(err); };
+      const img = new Image();
+      img.onerror = fail;
+      img.onload = () => openCropper(img, finish);
+      img.src = objUrl;
     });
   }
 
@@ -1032,6 +1080,22 @@
   }
 
   /* ---------- render: sidebar ---------- */
+  function syncSidebarActiveItem(g){
+    if(!g) return;
+    const el = glist.querySelector('.gitem[data-gid="' + cssq(g.id) + '"]');
+    if(!el){ renderSidebar(); return; }
+    const c = el.querySelector(".gitem-code");
+    const n = el.querySelector(".gitem-name");
+    const cnt = el.querySelector(".gitem-count");
+    if(c) c.textContent = g.code || "?";
+    if(n) n.textContent = g.name || "（未命名）";
+    if(cnt) cnt.textContent = String(g.members.length);
+    el.title = (g.code || "?") + "・" + (g.name || "（未命名）");
+    if(selected === g.id){
+      const addBtn = byId("add-mem");
+      if(addBtn) addBtn.textContent = "+ 新增成員到「" + (g.name || g.code) + "」";
+    }
+  }
   function renderSidebar(){
     const groups = visibleGroups();
     glist.innerHTML = groups.map(g => `
@@ -1119,8 +1183,8 @@
     // group field bindings（focus 先拍照、第一次輸入才計為一步）
     // 組長不綁代號與組名:代號是他自己的綁定鍵,改了會把自己鎖在外面
     if(!leader){
-      bindTextField("g-code", v => { g.code = v; renderSidebar(); scheduleSaveAndValidate(); });
-      bindTextField("g-name", v => { g.name = v; renderSidebar(); scheduleSaveAndValidate(); });
+      bindTextField("g-code", v => { g.code = v; syncSidebarActiveItem(g); scheduleSaveAndValidate(); });
+      bindTextField("g-name", v => { g.name = v; syncSidebarActiveItem(g); scheduleSaveAndValidate(); });
       byId("g-up").onclick = () => moveGroup(gi, -1);
       byId("g-down").onclick = () => moveGroup(gi, 1);
     }
@@ -1143,21 +1207,19 @@
 
   function renderMembers(g){
     const wrap = byId("mem-list");
+    if(!wrap) return;
+    wireMemberList(wrap, g);
     if(!g.members.length){
-      wrap.innerHTML = `<div class="mem-empty"><p>這個分組還沒有成員。</p><button class="btn btn-primary" id="empty-add" type="button">+ 新增第一位成員</button></div>`;
-      byId("empty-add").onclick = () => addMember(g);
+      wrap.innerHTML = `<div class="mem-empty"><p>這個分組還沒有成員。</p><button class="btn btn-primary" id="empty-add" data-act="empty-add" type="button">+ 新增第一位成員</button></div>`;
       return;
     }
-    const linkOk = updateLinkEnabled() && canEditGroup(g);
-    /* 換組只給總管理員:組長只看得到自己那一組,也寫不了別組的檔 */
-    const moveTargets = isViewer() || isLeader() ? [] : visibleGroups().filter(x => x !== g);
-    wrap.innerHTML = g.members.map((m, i) => memberCardHTML(m, i, g.members.length, linkOk, moveTargets)).join("");
-    g.members.forEach((m, i) => bindMember(g, m, i));
+    const opts = memberRenderOpts(g);
+    wrap.innerHTML = g.members.map((m, i) => memberCardHTML(m, i, opts.total, opts.linkOk, opts.moveTargets)).join("");
   }
 
   function memberCardHTML(m, i, total, linkOk, moveTargets){
     const photo = m.image
-      ? `<img class="mem-photo" src="${esc(imgSrc(m.image))}" alt="" loading="lazy" decoding="async">`
+      ? `<img ${adminImgAttrs(m.image, "mem-photo")}>`
       : `<div class="mem-photo-none">${ICON.cam}<span>無照片</span></div>`;
     return `
       <div class="mem-card" data-mid="${esc(m.id)}">
@@ -1207,7 +1269,7 @@
             <div class="field"><label>公司網站<span class="hint">（選填，請含 https://）</span></label><input data-f="website" value="${esc(m.website||"")}" placeholder="https://…"></div>
           <div class="field"><label>名片圖檔<span class="hint">（橫式即可，不裁切、自動縮圖）</span></label>
             <div class="cardimg-row">
-              ${m.card ? `<img class="cardimg-thumb" src="${esc(imgSrc(m.card))}" alt="" loading="lazy" decoding="async">` : `<span class="cardimg-none">尚無名片</span>`}
+              ${m.card ? `<img ${adminImgAttrs(m.card, "cardimg-thumb")}>` : `<span class="cardimg-none">尚無名片</span>`}
               <button class="btn btn-sm" data-act="cardbtn" type="button">更換名片</button>
               <button class="btn btn-sm btn-danger" data-act="rmcard" type="button" ${m.card?"":"disabled"}>移除</button>
               <input type="file" accept="image/*" data-act="cardfile" hidden>
@@ -1215,7 +1277,7 @@
           </div>
           <div class="field"><label>商品／服務照片<span class="hint">（至多 5 張，會顯示在成員內頁）</span></label>
             <div class="prod-row">
-              ${(m.products||[]).map((p,i)=>`<span class="prod-item"><img src="${esc(imgSrc(p))}" alt="" loading="lazy" decoding="async"><button class="prod-del" data-act="rmprod" data-i="${i}" type="button" title="移除這張">×</button></span>`).join("")}
+              ${(m.products||[]).map((p,i)=>`<span class="prod-item"><img ${adminImgAttrs(p, "")}><button class="prod-del" data-act="rmprod" data-i="${i}" type="button" title="移除這張">×</button></span>`).join("")}
               ${(m.products||[]).length < 5 ? `<button class="btn btn-sm" data-act="prodbtn" type="button">＋ 加商品照</button><input type="file" accept="image/*" multiple data-act="prodfile" hidden>` : ""}
             </div>
           </div>
@@ -1227,93 +1289,172 @@
       </div>`;
   }
 
-  function bindMember(g, m, i){
-    const card = main.querySelector('.mem-card[data-mid="'+cssq(m.id)+'"]');
-    if(!card) return;
-    ["number","name","title","company","companyPosition","business_items","website"].forEach(f => {
-      wireTextInput(card.querySelector('[data-f="'+f+'"]'), v => { m[f] = v; touch(m); scheduleSaveAndValidate(); });
+  function memberRenderOpts(g){
+    return {
+      total: g.members.length,
+      linkOk: updateLinkEnabled() && canEditGroup(g),
+      moveTargets: isViewer() || isLeader() ? [] : visibleGroups().filter(x => x !== g),
+    };
+  }
+  function makeMemberCardEl(g, m, i){
+    const opts = memberRenderOpts(g);
+    const tpl = document.createElement("template");
+    tpl.innerHTML = memberCardHTML(m, i, opts.total, opts.linkOk, opts.moveTargets).trim();
+    return tpl.content.firstElementChild;
+  }
+  function syncMemberCardOrder(wrap){
+    if(!wrap) return;
+    const cards = wrap.querySelectorAll(":scope > .mem-card");
+    const total = cards.length;
+    for(let idx = 0; idx < total; idx++){
+      const card = cards[idx];
+      const badge = card.querySelector(".mem-idx");
+      if(badge) badge.textContent = "第 " + (idx + 1) + " 位";
+      const up = card.querySelector('[data-act="up"]');
+      const dn = card.querySelector('[data-act="down"]');
+      if(up) up.disabled = (idx === 0);
+      if(dn) dn.disabled = (idx === total - 1);
+    }
+  }
+  function replaceMemberCard(g, m){
+    const wrap = byId("mem-list");
+    if(!wrap){ renderMembers(g); return; }
+    const i = g.members.indexOf(m);
+    if(i < 0) return;
+    const old = wrap.querySelector('.mem-card[data-mid="' + cssq(m.id) + '"]');
+    if(!old){ renderMembers(g); return; }
+    old.replaceWith(makeMemberCardEl(g, m, i));
+  }
+  function wireMemberList(wrap, g){
+    if(!wrap) return;
+    wrap._group = g;
+    if(wrap._wired) return;
+    wrap._wired = true;
+    const SINGLE_FIELDS = new Set(["number","name","title","company","companyPosition","business_items","website"]);
+    const LIST_FIELDS = new Set(["services","targets","have","want","tagline"]);
+    const findTarget = node => {
+      const grp = wrap._group;
+      const card = node && node.closest ? node.closest(".mem-card") : null;
+      if(!grp || !card) return null;
+      const mid = card.dataset.mid;
+      const idx = grp.members.findIndex(x => x.id === mid);
+      return idx >= 0 ? { g: grp, m: grp.members[idx], i: idx, card } : null;
+    };
+    const refreshStamp = (card, m) => {
+      const st = card && card.querySelector(".mem-stamp");
+      if(st) st.textContent = m.updatedAt ? "最後更新 " + fmtStamp(m.updatedAt, true) : "尚無更新紀錄";
+    };
+    wrap.addEventListener("focusin", e => {
+      const f = e.target && e.target.dataset ? e.target.dataset.f : "";
+      if(SINGLE_FIELDS.has(f) || LIST_FIELDS.has(f)) pendingSnap = snapshot();
     });
-    ["services","targets","have","want","tagline"].forEach(f => {
-      wireTextInput(card.querySelector('[data-f="'+f+'"]'), v => { m[f] = linesToArr(v); touch(m); scheduleSave(); });
+    wrap.addEventListener("focusout", e => {
+      const f = e.target && e.target.dataset ? e.target.dataset.f : "";
+      if(SINGLE_FIELDS.has(f) || LIST_FIELDS.has(f)) pendingSnap = null;
     });
-    const chk = card.querySelector('[data-f="dataIssue"]');
-    chk.addEventListener("change", () => { pushUndo(); m.dataIssue = chk.checked; touch(m); scheduleSave(); });
-
-    const fileInput = card.querySelector('[data-act="file"]');
-    card.querySelector('[data-act="photo"]').onclick = () => fileInput.click();
-    fileInput.onchange = async () => {
-      const file = fileInput.files && fileInput.files[0];
-      if(!file) return;
-      try{
-        const dataUrl = await cropAndResize(file);   // 開啟裁剪視窗；取消回傳 null
-        if(dataUrl){
-          pushUndo();
-          m.image = dataUrl; touch(m);
-          renderMembers(g); saveDraft(); toast("照片已更新，記得最後按「發布到網站」");
-        }
-      }catch(e){ toast("照片讀取失敗", {warn:true}); }
-      fileInput.value = "";
-    };
-    card.querySelector('[data-act="rmphoto"]').onclick = () => {
-      if(!m.image) return;
-      pushUndo();
-      m.image = ""; touch(m); renderMembers(g); saveDraft();
-    };
-    card.querySelector('[data-act="up"]').onclick = () => moveMember(g, i, -1);
-    card.querySelector('[data-act="down"]').onclick = () => moveMember(g, i, 1);
-    card.querySelector('[data-act="dup"]').onclick = () => duplicateMember(g, i);
-    card.querySelector('[data-act="del"]').onclick = () => deleteMember(g, i);
-    const moveSel = card.querySelector('[data-act="movegrp"]');
-    if(moveSel) moveSel.onchange = () => { if(moveSel.value) moveMemberToGroup(g, i, moveSel.value); };
-
-    /* 名片:不裁切,自動縮圖 */
-    const cardFile = card.querySelector('[data-act="cardfile"]');
-    card.querySelector('[data-act="cardbtn"]').onclick = () => cardFile.click();
-    cardFile.onchange = async () => {
-      const file = cardFile.files && cardFile.files[0];
-      cardFile.value = "";
-      if(!file) return;
-      const url = await resizeFlat(file, 1400);
-      if(url){ pushUndo(); m.card = url; touch(m); renderMembers(g); saveDraft(); toast("名片已更新，記得最後按「發布到網站」"); }
-      else toast("名片讀取失敗", {warn:true});
-    };
-    card.querySelector('[data-act="rmcard"]').onclick = () => {
-      if(!m.card) return;
-      pushUndo(); m.card = ""; touch(m); renderMembers(g); saveDraft();
-    };
-
-    /* 商品照:多選,最多 5 張 */
-    const prodFile = card.querySelector('[data-act="prodfile"]');
-    const prodBtn = card.querySelector('[data-act="prodbtn"]');
-    if(prodBtn && prodFile){
-      prodBtn.onclick = () => prodFile.click();
-      prodFile.onchange = async () => {
-        const files = Array.from(prodFile.files || []);
-        prodFile.value = "";
+    wrap.addEventListener("input", e => {
+      const el = e.target;
+      const f = el && el.dataset ? el.dataset.f : "";
+      if(!SINGLE_FIELDS.has(f) && !LIST_FIELDS.has(f)) return;
+      const hit = findTarget(el);
+      if(!hit) return;
+      commitPendingSnap();
+      if(SINGLE_FIELDS.has(f)){
+        hit.m[f] = el.value;
+        touch(hit.m);
+        refreshStamp(hit.card, hit.m);
+        scheduleSaveAndValidate();
+      } else {
+        hit.m[f] = linesToArr(el.value);
+        touch(hit.m);
+        refreshStamp(hit.card, hit.m);
+        scheduleSave();
+      }
+    });
+    wrap.addEventListener("change", async e => {
+      const el = e.target;
+      if(!el || !el.dataset) return;
+      const f = el.dataset.f;
+      if(f === "dataIssue"){
+        const hit = findTarget(el); if(!hit) return;
+        pushUndo(); hit.m.dataIssue = el.checked; touch(hit.m); refreshStamp(hit.card, hit.m); scheduleSave();
+        return;
+      }
+      const act = el.dataset.act;
+      const hit = findTarget(el);
+      if(!hit) return;
+      if(act === "movegrp"){
+        if(el.value) moveMemberToGroup(hit.g, hit.i, el.value);
+      } else if(act === "file"){
+        const file = el.files && el.files[0];
+        if(!file) return;
+        try{
+          const dataUrl = await cropAndResize(file);   // 開啟裁剪視窗；取消回傳 null
+          if(dataUrl){
+            pushUndo();
+            hit.m.image = dataUrl; touch(hit.m);
+            replaceMemberCard(hit.g, hit.m); saveDraft(); toast("照片已更新，記得最後按「發布到網站」");
+          }
+        }catch(err){ toast("照片讀取失敗", {warn:true}); }
+        el.value = "";
+      } else if(act === "cardfile"){
+        const file = el.files && el.files[0];
+        el.value = "";
+        if(!file) return;
+        const url = await resizeFlat(file, 1400);
+        if(url){ pushUndo(); hit.m.card = url; touch(hit.m); replaceMemberCard(hit.g, hit.m); saveDraft(); toast("名片已更新，記得最後按「發布到網站」"); }
+        else toast("名片讀取失敗", {warn:true});
+      } else if(act === "prodfile"){
+        const files = Array.from(el.files || []);
+        el.value = "";
         if(!files.length) return;
-        const room = 5 - (m.products || []).length;
+        const room = 5 - (hit.m.products || []).length;
         const take = files.slice(0, room);
         pushUndo();
-        if(!m.products) m.products = [];
+        if(!hit.m.products) hit.m.products = [];
+        const urls = await Promise.all(take.map(fl => resizeFlat(fl, 1200)));
         let ok = 0;
-        for(const f of take){
-          const url = await resizeFlat(f, 1200);
-          if(url){ m.products.push(url); ok++; }
+        for(const url of urls){
+          if(url){ hit.m.products.push(url); ok++; }
         }
-        if(ok) touch(m);
-        renderMembers(g); saveDraft();
+        if(ok) touch(hit.m);
+        replaceMemberCard(hit.g, hit.m); saveDraft();
         toast("已加入 " + ok + " 張商品照" + (files.length > room ? "（超過 5 張上限，其餘略過）" : "") + "，記得最後按「發布到網站」");
-      };
-    }
-    card.querySelectorAll('[data-act="rmprod"]').forEach(btn => {
-      btn.onclick = () => {
-        const idx = parseInt(btn.dataset.i, 10);
-        if(!(m.products || [])[idx] && (m.products || [])[idx] !== "") return;
-        pushUndo(); m.products.splice(idx, 1); touch(m); renderMembers(g); saveDraft();
-      };
+      }
     });
-    const updBtn = card.querySelector('[data-act="updlink"]');
-    if(updBtn) updBtn.onclick = () => copyMemberUpdateLink(g, m);
+    wrap.addEventListener("click", e => {
+      const btn = e.target && e.target.closest ? e.target.closest("[data-act], #empty-add") : null;
+      if(!btn || !wrap.contains(btn)) return;
+      if(btn.id === "empty-add" || btn.dataset.act === "empty-add"){
+        if(wrap._group) addMember(wrap._group);
+        return;
+      }
+      const act = btn.dataset.act;
+      if(!act || act === "file" || act === "cardfile" || act === "prodfile" || act === "movegrp") return;
+      const hit = findTarget(btn);
+      if(!hit) return;
+      if(act === "photo"){ const fi = hit.card.querySelector('[data-act="file"]'); if(fi) fi.click(); }
+      else if(act === "rmphoto"){
+        if(!hit.m.image) return;
+        pushUndo(); hit.m.image = ""; touch(hit.m); replaceMemberCard(hit.g, hit.m); saveDraft();
+      }
+      else if(act === "up"){ moveMember(hit.g, hit.i, -1); }
+      else if(act === "down"){ moveMember(hit.g, hit.i, 1); }
+      else if(act === "dup"){ duplicateMember(hit.g, hit.i); }
+      else if(act === "del"){ deleteMember(hit.g, hit.i); }
+      else if(act === "cardbtn"){ const fi = hit.card.querySelector('[data-act="cardfile"]'); if(fi) fi.click(); }
+      else if(act === "rmcard"){
+        if(!hit.m.card) return;
+        pushUndo(); hit.m.card = ""; touch(hit.m); replaceMemberCard(hit.g, hit.m); saveDraft();
+      }
+      else if(act === "prodbtn"){ const fi = hit.card.querySelector('[data-act="prodfile"]'); if(fi) fi.click(); }
+      else if(act === "rmprod"){
+        const idx = parseInt(btn.dataset.i, 10);
+        if(!(hit.m.products || [])[idx] && (hit.m.products || [])[idx] !== "") return;
+        pushUndo(); hit.m.products.splice(idx, 1); touch(hit.m); replaceMemberCard(hit.g, hit.m); saveDraft();
+      }
+      else if(act === "updlink"){ copyMemberUpdateLink(hit.g, hit.m); }
+    });
   }
 
   /* ---------- 夥伴資料更新表單的連結 ----------
@@ -1359,23 +1500,20 @@
   /* 等比例縮圖(不裁切):名片、商品照用 */
   function resizeFlat(file, maxSide){
     return new Promise(resolve => {
-      const reader = new FileReader();
-      reader.onerror = () => resolve(null);
-      reader.onload = () => {
-        const img = new Image();
-        img.onerror = () => resolve(null);
-        img.onload = () => {
-          const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-          const out = document.createElement("canvas");
-          out.width = Math.round(img.naturalWidth * s);
-          out.height = Math.round(img.naturalHeight * s);
-          out.getContext("2d").drawImage(img, 0, 0, out.width, out.height);
-          let url; try{ url = out.toDataURL("image/jpeg", 0.85); }catch(e){ url = null; }
-          resolve(url);
-        };
-        img.src = reader.result;
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onerror = () => { URL.revokeObjectURL(objUrl); resolve(null); };
+      img.onload = () => {
+        const s = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const out = document.createElement("canvas");
+        out.width = Math.round(img.naturalWidth * s);
+        out.height = Math.round(img.naturalHeight * s);
+        out.getContext("2d").drawImage(img, 0, 0, out.width, out.height);
+        URL.revokeObjectURL(objUrl);
+        let url; try{ url = out.toDataURL("image/jpeg", 0.85); }catch(e){ url = null; }
+        resolve(url);
       };
-      reader.readAsDataURL(file);
+      img.src = objUrl;
     });
   }
 
@@ -1407,7 +1545,18 @@
     opts = opts || {};
     pushUndo();
     const m = newMember(g.id, name);
-    g.members.push(m); renderSidebar(); renderMembers(g); scheduleSaveAndValidate();
+    g.members.push(m);
+    const wrap = byId("mem-list");
+    if(wrap){
+      const empty = wrap.querySelector(".mem-empty");
+      if(empty) empty.remove();
+      wrap.appendChild(makeMemberCardEl(g, m, g.members.length - 1));
+      syncMemberCardOrder(wrap);
+      syncSidebarActiveItem(g);
+    } else {
+      renderSidebar(); renderMembers(g);
+    }
+    scheduleSaveAndValidate();
     if(opts.quick){
       toast("已新增成員" + (name ? "「" + name + "」" : ""));
     } else {
@@ -1423,7 +1572,16 @@
     copy.name = (src.name || "") + "（複製）";
     touch(copy);
     g.members.splice(i+1, 0, copy);
-    renderSidebar(); renderMembers(g); scheduleSaveAndValidate();
+    const wrap = byId("mem-list");
+    const srcCard = wrap && wrap.querySelector('.mem-card[data-mid="'+cssq(src.id)+'"]');
+    if(wrap && srcCard){
+      srcCard.after(makeMemberCardEl(g, copy, i + 1));
+      syncMemberCardOrder(wrap);
+      syncSidebarActiveItem(g);
+    } else {
+      renderSidebar(); renderMembers(g);
+    }
+    scheduleSaveAndValidate();
     const card = main.querySelector('.mem-card[data-mid="'+cssq(copy.id)+'"]');
     if(card){ card.scrollIntoView({behavior:"smooth", block:"center"}); }
     toast("已複製成員");
@@ -1432,15 +1590,39 @@
     pushUndo();
     const removed = g.members[i];
     g.members.splice(i,1);
-    renderSidebar(); renderMembers(g); scheduleSaveAndValidate();
+    const wrap = byId("mem-list");
+    const oldCard = wrap && wrap.querySelector('.mem-card[data-mid="'+cssq(removed.id)+'"]');
+    if(wrap && oldCard){
+      oldCard.remove();
+      if(!g.members.length){
+        wrap.innerHTML = `<div class="mem-empty"><p>這個分組還沒有成員。</p><button class="btn btn-primary" id="empty-add" data-act="empty-add" type="button">+ 新增第一位成員</button></div>`;
+      } else {
+        syncMemberCardOrder(wrap);
+      }
+      syncSidebarActiveItem(g);
+    } else {
+      renderSidebar(); renderMembers(g);
+    }
+    scheduleSaveAndValidate();
     // 立即復原鈕＝退回這一步（等同上一步）
     toast("已刪除「" + (removed.name || "未命名") + "」", { actionLabel:"復原", duration:6000, onAction: undo });
   }
   function moveMember(g, i, dir){
     const j = i + dir; if(j<0||j>=g.members.length) return;
     pushUndo();
-    [g.members[i], g.members[j]] = [g.members[j], g.members[i]];
-    renderMembers(g); scheduleSave();
+    const a = g.members[i], b = g.members[j];
+    [g.members[i], g.members[j]] = [b, a];
+    const wrap = byId("mem-list");
+    const ca = wrap && wrap.querySelector('.mem-card[data-mid="'+cssq(a.id)+'"]');
+    const cb = wrap && wrap.querySelector('.mem-card[data-mid="'+cssq(b.id)+'"]');
+    if(wrap && ca && cb){
+      if(dir < 0) cb.before(ca);
+      else cb.after(ca);
+      syncMemberCardOrder(wrap);
+    } else {
+      renderMembers(g);
+    }
+    scheduleSave();
   }
 
   /* 換組:整張卡(文字、照片、名片、商品照)原封不動搬到別組最後一位。
@@ -1974,18 +2156,39 @@
   async function buildPublishPayload(){
     const data = clone(DATA);
     const files = [];
+    const photoMap = new Map();
     if(workerCaps.files){
+      const jobs = [];
       for(const g of data){
         for(const m of g.members){
-          const pic = await embeddedPhoto(m.image, fileSafeId(m.id) + "_x");
-          if(pic){ files.push({ path: "images/" + pic.name, contentB64: pic.b64 }); m.image = pic.name; }
-          const card = await embeddedPhoto(m.card, fileSafeId(m.id) + "_card");
-          if(card){ files.push({ path: "images/" + card.name, contentB64: card.b64 }); m.card = card.name; }
+          const base = fileSafeId(m.id);
+          if(/^data:image\//.test(String(m.image || ""))){
+            jobs.push({ val: m.image, base: base + "_x", apply: name => { m.image = name; } });
+          }
+          if(/^data:image\//.test(String(m.card || ""))){
+            jobs.push({ val: m.card, base: base + "_card", apply: name => { m.card = name; } });
+          }
           const prods = m.products || [];
           for(let i = 0; i < prods.length; i++){
-            const prod = await embeddedPhoto(prods[i], fileSafeId(m.id) + "_p" + (i + 1));
-            if(prod){ files.push({ path: "images/" + prod.name, contentB64: prod.b64 }); prods[i] = prod.name; }
+            if(/^data:image\//.test(String(prods[i] || ""))){
+              jobs.push({ val: prods[i], base: base + "_p" + (i + 1), apply: name => { prods[i] = name; } });
+            }
           }
+        }
+      }
+      if(jobs.length){
+        const pics = await Promise.all(jobs.map(j => embeddedPhoto(j.val, j.base)));
+        const seenPath = new Set();
+        for(let i = 0; i < jobs.length; i++){
+          const pic = pics[i];
+          if(!pic) continue;
+          const p = "images/" + pic.name;
+          if(!seenPath.has(p)){
+            seenPath.add(p);
+            files.push({ path: p, contentB64: pic.b64 });
+          }
+          photoMap.set(jobs[i].base + "\0" + jobs[i].val, pic.name);
+          jobs[i].apply(pic.name);
         }
       }
     }
@@ -2012,26 +2215,70 @@
        所以改名時要把舊路徑一起送出去刪掉,而且必須和新檔在**同一個 commit** 裡,
        中間不能存在「_index 指向新檔、新檔卻還不存在」的狀態(那會讓產線整條失敗)。 */
     const remove = AdminLogic.computeRenameRemovals(DATA, originalPathByGroupId, dataPathOf);
-    return { files, remove };
+    return { files, remove, photoMap };
   }
 
   /* 發布成功後,把記憶體裡還是 base64 的照片換成剛寫進去的檔名。
      少了這一步,同一個分頁再按一次發布會把同一批照片整批重送 —— 產生一個 tree 其實
      沒有變化的空 commit,而且白白吃掉子請求預算。檔名由內容雜湊決定,所以這裡重算
      出來的名字與剛才送出去的必然一致。 */
-  async function normalizePhotosInMemory(){
+  async function normalizePhotosInMemory(photoMap){
     for(const g of DATA){
       for(const m of g.members){
-        const pic = await embeddedPhoto(m.image, fileSafeId(m.id) + "_x");
-        if(pic) m.image = pic.name;
-        const card = await embeddedPhoto(m.card, fileSafeId(m.id) + "_card");
-        if(card) m.card = card.name;
+        const pick = async (val, base) => {
+          if(photoMap && typeof val === "string"){
+            const hit = photoMap.get(base + "\0" + val);
+            if(hit) return hit;
+          }
+          const pic = await embeddedPhoto(val, base);
+          return pic ? pic.name : "";
+        };
+        if(/^data:image\//.test(String(m.image || ""))){
+          const n = await pick(m.image, fileSafeId(m.id) + "_x");
+          if(n) m.image = n;
+        }
+        if(/^data:image\//.test(String(m.card || ""))){
+          const n = await pick(m.card, fileSafeId(m.id) + "_card");
+          if(n) m.card = n;
+        }
         const prods = m.products || [];
         for(let i = 0; i < prods.length; i++){
-          const prod = await embeddedPhoto(prods[i], fileSafeId(m.id) + "_p" + (i + 1));
-          if(prod) prods[i] = prod.name;
+          if(/^data:image\//.test(String(prods[i] || ""))){
+            const n = await pick(prods[i], fileSafeId(m.id) + "_p" + (i + 1));
+            if(n) prods[i] = n;
+          }
         }
       }
+    }
+  }
+
+  function writeCacheFromMemory(){
+    const files = {};
+    for(const p of Object.keys(loadedBody)){
+      if(typeof loadedBody[p] === "string") files[p] = loadedBody[p];
+    }
+    writeCache(files);
+  }
+
+  function publishLiveHandoff(res, uploadedImgNames, skipSession){
+    if(!res || !res.liveUpdated) return;
+    (uploadedImgNames || []).forEach(n => { if(n) liveImageSet.add(n); });
+    if(!skipSession && !isLeader()){
+      try{
+        sessionStorage.setItem("live-groups-v1", JSON.stringify({
+          version: res.liveVersion || "",
+          fromAdmin: true,
+          at: Date.now(),
+          groups: DATA.map(g => ({
+            code: g.code, name: g.name, leader: g.leader || "", room: g.room || "",
+            members: g.members || [], id: g.id, recruiting: g.recruiting || [],
+          })),
+          liveImages: [...liveImageSet],
+        }));
+      }catch(e){}
+    }
+    if(res.livePending && loadWorkerUrl()){
+      fetch(loadWorkerUrl() + "/live", { cache: "no-store" }).catch(() => {});
     }
   }
 
@@ -2218,6 +2465,9 @@
         sentData.forEach(f => { sentBody[f.path] = b64ToUtf8(f.contentB64); });
         saveDraft();
       }
+      const uploadedImgNames = payload.files
+        .filter(f => f.path.startsWith("images/"))
+        .map(f => f.path.slice("images/".length));
       const res = await workerFetch("/publish", {
         session, files: payload.files, remove: payload.remove, baseHashes, baseBlobShas,
       });
@@ -2234,7 +2484,9 @@
         for(const p of (payload.remove || [])){ delete baseHashes[p]; delete baseBlobShas[p]; delete loadedBody[p]; }
         for(const g of DATA) originalPathByGroupId[g.id] = dataPathOf(g.code);
         // 記憶體裡的 base64 換成剛寫進去的檔名,避免下一次發布重送同一批照片
-        await normalizePhotosInMemory();
+        await normalizePhotosInMemory(payload.photoMap);
+        writeCacheFromMemory();
+        publishLiveHandoff(res, uploadedImgNames);
         clearTimeout(saveTimer);
         dirty = false;
         for(const k of Object.keys(sentBody)) delete sentBody[k];   // 全部確認成功,復原線索用不到了
@@ -2244,8 +2496,10 @@
         hidePermBanner();
         ok = true;
         // 已經開著名錄的分頁不會自己更新——講清楚,免得以為發布失敗又發一次
-        toast("已發布！約 1～2 分鐘後公開網站就會更新 ✔（已經開著名錄的分頁要重新整理才看得到）",
-              {duration:8000});
+        toast(res.liveUpdated
+          ? "已發布！約 5 秒內公開網站就會看到最新內容 ✔（已開著的分頁重新整理即可）"
+          : "已發布！約 1～2 分鐘後公開網站就會更新 ✔（已經開著名錄的分頁要重新整理才看得到）",
+          {duration:8000});
         /* 發布不經過 loadData(),但審核區的「目前（網站上）」是拿 DATA 比的 —— 剛發布的內容
            可能正好是某筆待審核要改的欄位,清單要跟著重畫,預設勾選才會對。 */
         refreshMemberUpdates();
@@ -2374,11 +2628,13 @@
     el.addEventListener("input", () => { commitPendingSnap(); onInput(el.value); });
   }
   function bindTextField(id, cb){ wireTextInput(byId(id), cb); }
-  function scheduleSaveAndValidate(){ scheduleSave(); validate(); }
+  function scheduleSaveAndValidate(){ scheduleSave(); scheduleValidate(); }
 
   function renderAll(){ applyRoleUI(); renderSidebar(); renderMain(); renderDash(); renderPending(); }
 
   /* ---------- 分會總覽儀表板:即時統計+工具捷徑 ---------- */
+  let lastDashSub = null;
+  let lastDashStatsHtml = null;
   function renderDash(){
     const el = byId("dash-stats");
     if(!el) return;
@@ -2411,12 +2667,13 @@
     const sub = byId("dash-sub");
     if(sub){
       const g = isLeader() ? myGroup() : null;
-      sub.textContent = isViewer() ? "唯讀帳號:看得到全會資料,也可以匯出,但不能修改"
+      const subText = isViewer() ? "唯讀帳號:看得到全會資料,也可以匯出,但不能修改"
         : !isLeader() ? "資料一修改,數字立即更新;發布後全站同步"
         : g ? "你是「" + g.code + "・" + g.name + "」的組長,以下統計只算本組"
             : "找不到你被指派的分組,請聯繫總管理員";
+      if(subText !== lastDashSub){ lastDashSub = subText; sub.textContent = subText; }
     }
-    el.innerHTML =
+    const nextHtml =
       '<div class="dstat"><b>' + total + '</b><span>位成員</span></div>' +
       '<div class="dstat"><b>' + scope.length + '</b><span>專業分組</span></div>' +
       '<div class="dstat click warn" id="dstat-missing" title="點擊看缺項清單與催收訊息"><b>' + missingMembers + '<small>／' + total + '</small></b><span>資料有缺項 →</span></div>' +
@@ -2428,8 +2685,12 @@
       '<div class="dstat"><b>' + hasWant + '<small>／' + total + '</small></b><span>已填「我要」</span></div>' +
       '<div class="dstat"><b>' + recentlyEdited + '<small>／' + total + '</small></b><span>近 7 天有更新</span></div>' +
       '<div class="dstat"><b>' + recruit + '</b><span>招募中席位</span></div>';
-    const dm = byId("dstat-missing");
-    if(dm) dm.onclick = missingReport;
+    if(nextHtml !== lastDashStatsHtml || !el.childElementCount){
+      lastDashStatsHtml = nextHtml;
+      el.innerHTML = nextHtml;
+      const dm = byId("dstat-missing");
+      if(dm) dm.onclick = missingReport;
+    }
 
     const tools = byId("dash-tools");
     if(tools && !tools.dataset.built){
@@ -2471,11 +2732,11 @@
   function renderRecycle(){
     const wrap = byId("rcy"), body = byId("rcy-body"), btn = byId("rcy-toggle");
     if(!wrap || !body || !btn) return;
-    if(!recycleVisible()){ wrap.hidden = true; body.innerHTML = ""; return; }
+    if(!recycleVisible()){ wrap.hidden = true; if(body.innerHTML) body.innerHTML = ""; return; }
     wrap.hidden = false;
     btn.textContent = rcyOpen ? "收起" : "查看";
     btn.setAttribute("aria-expanded", rcyOpen ? "true" : "false");
-    if(!rcyOpen){ body.hidden = true; body.innerHTML = ""; return; }
+    if(!rcyOpen){ body.hidden = true; if(body.innerHTML) body.innerHTML = ""; return; }
     body.hidden = false;
     let h = "";
     if(rcyLoading && !rcyItems) h += '<div class="rcy-msg">讀取中…</div>';
@@ -2607,8 +2868,10 @@
          (而且版本基準已經是新的,不會被擋)。審核區的套用是同一個理由,見 resetHistory。 */
       try{ await loadData(); resetHistory(); }
       catch(e){ toast("已救回，但重新載入網站資料失敗，請重新整理頁面。", { warn:true, duration:9000 }); loadRecycle(); return; }
+      publishLiveHandoff(res, []);
       renderAll(); validate();
-      toast("已救回「" + (String(res.name || "") || name) + "」，幾分鐘後前台就會看到。", { duration:9000 });
+      toast("已救回「" + (String(res.name || "") || name) + "」，" +
+            (res.liveUpdated ? "約 5 秒內前台就會看到。" : "幾分鐘後前台就會看到。"), { duration:9000 });
       loadRecycle();
       return;
     }
@@ -3007,6 +3270,7 @@
 
     if(res.ok){
       await loadData(); resetHistory();
+      publishLiveHandoff(res, []);
       /* 認領／刪除是伺服器端直接寫進網站;重讀之後畫面換成線上資料,舊的「上一步」紀錄
          還停在認領前的待認領清單。按上一步再發布,會把舊清單送回去、而且不會跳出任何衝突提示。
          這兩個動作本來就只在沒有未發布修改時才能做,清掉歷史不會丟掉任何東西。 */
@@ -3014,8 +3278,9 @@
          loadData() 之後 DATA 是全新的物件,gid 不一定還在(例如同時被改名),
          所以要用 fixSelected() 兜底。 */
       selected = gid; fixSelected(); renderAll();
-      toast(`已認領「${name}」到「${g.code}」，並且**已經寫進網站**（不必再按發布）。` +
-            `已標記為「資料需確認」，請確認資料後再發布一次。`, { duration: 9000 });
+      toast(`已認領「${name}」到「${g.code}」，並且**已經寫進網站**` +
+            (res.liveUpdated ? `（約 5 秒內前台就會看到）` : `（不必再按發布）`) +
+            `。已標記為「資料需確認」，請確認資料後再發布一次。`, { duration: 9000 });
       return;
     }
     if(res.error === "already_claimed"){
@@ -3920,6 +4185,7 @@
       mupdOpen.delete(req.uid); mupdReqs.delete(req.uid);
       let reloaded = true;
       try{ await loadData(); resetHistory(); }catch(e){ reloaded = false; }
+      if(typeof publishLiveHandoff === "function") publishLiveHandoff(res, [], !reloaded);
       const hit = findMemberById(req.memberId);
       if(hit) selected = hit.g.id;
       fixSelected(); renderAll();
@@ -3940,7 +4206,8 @@
       const thanks = name + " 你好，你在 " + (AdminLogic.updateMonthDay(req.sat || req.at) || "?") +
                      " 送出的名錄資料已經更新上線了，謝謝你！\n" +
                      SITE.SITE_BASE + "m/" + encodeURIComponent(req.memberId) + ".html";
-      toast("已更新「" + name + "」並寫進網站（不必再按發布），幾分鐘後前台就會看到。" + extra,
+      const liveHint = res.liveUpdated ? "約 5 秒內前台就會看到" : "幾分鐘後前台就會看到";
+      toast("已更新「" + name + "」並寫進網站（不必再按發布），" + liveHint + "。" + extra,
             { duration:12000, actionLabel:"複製給本人的訊息", onAction: () => copyWithToast(thanks) });
       if(res.cleanupFailed){
         mupdToastLater("已更新，但清單清除失敗，這筆可能還會出現；看到時請按「已處理」移除。", { warn:true, duration:9000 });

@@ -2,9 +2,9 @@
 
 ## 2026-12-08 修復產業小組測試紅燈與全站速度優化前
 
-**回滾點：`a9da47710e464ae90e4f47d4eee68741969060ce`**（改版前的 main）。這時 main 上的 `groups-browser` 測試長期紅燈（單張總覽空位比對與字高重疊失敗、對外列印版溢出 +4.6px），且全站多頁包含動畫延遲、來賓頁阻塞字體、搜尋與切頁重複建 DOM 及多處載入原圖等等待。
+**回滾點：`a9da47710e464ae90e4f47d4eee68741969060ce`**（改版前的 main）。這時 main 上的 `groups-browser` 測試長期紅燈（單張總覽空位比對與字高重疊失敗、對外列印版溢出 +4.6px），全站與後台操作有明顯等待，且發布後要等約 1–2 分鐘 Action＋Pages 重建完才會公開上線。
 
-本次改動只涵蓋前端檔案、靜態頁面產生器（`m/` 與 `sitemap.xml`）、測試與文件，**不動 Cloudflare Worker、不動 `data/*.json`**。要撤回就在 GitHub 該 PR 頁面按「Revert」；不要直接把 `main` 重設回這個 SHA（會丟掉之後同步進來的夥伴資料）。
+本次改動涵蓋前後台前端檔案、靜態頁面產生器（`m/` 與 `sitemap.xml`）、`sync.yml`、測試、文件與 Cloudflare Worker（`worker/publish-relay.js` 新增即時上線層 `/live` 與 `/live-img/*`、多路徑 `/read`），**不動 `data/*.json`**，且前後台保留對舊版 Worker 的相容性（Worker 還沒更新時不會壞）。要撤回就在 GitHub 該 PR 頁面按「Revert」（若已部署新版 Worker，可視情況切回前一版 Worker 程式碼）；不要直接把 `main` 重設回這個 SHA（會丟掉之後同步進來的夥伴資料）。
 
 ## 2026-12-07 後台秒開改版前
 

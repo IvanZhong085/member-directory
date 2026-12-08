@@ -46,31 +46,38 @@
   const memberById = new Map();
   const memberIndex = [];
   const viewCache = new Map();
-  GROUPS.forEach(g => {
-    byId.set(g.id, g);
-    g._seats = recruitList(g);
-    const leaderName = (g.leader || "").trim();
-    g._leader = leaderName ? (g.members.find(m => (m.name || "").trim() === leaderName) || null) : null;
-    g.members.forEach((m, i) => {
-      m._group = g;
-      m._idx = i;
-      // precomputed search haystack: name, title, number, group, services, targets, tagline
-      // 公司、營業項目、我有/我要也放進來:成員頁有顯示的欄位,搜尋卻找不到會讓人以為沒這個人
-      m._haystack = [m.name, m.title, m.number, g.code, g.name,
-        (m.services||[]).join(" "), (m.targets||[]).join(" "), (m.tagline||[]).join(" "),
-        m.company, m.companyPosition, m.business_items, (m.have||[]).join(" "), (m.want||[]).join(" ")
-      ].join(" ").toLowerCase();
-      memberById.set(m.id, m);
-      memberIndex.push(m);
-    });
-  });
-  const TOTAL_MEMBERS = memberIndex.length;
+  let TOTAL_MEMBERS = 0;
   /* 招募席次索引:搜尋時連「哪一組正在找這個專業」一起找出來,
      來賓搜自己的行業找不到成員時,至少知道有組在等他。recruitList 在下方 helpers(函式宣告會提升)。 */
   const seatIndex = [];
-  GROUPS.forEach(g => {
-    recruitList(g).forEach(seat => seatIndex.push({ g, seat, key: seat.toLowerCase() }));
-  });
+  function rebuildIndexes(){
+    byId.clear();
+    memberById.clear();
+    memberIndex.length = 0;
+    seatIndex.length = 0;
+    viewCache.clear();
+    GROUPS.forEach(g => {
+      byId.set(g.id, g);
+      g._seats = recruitList(g);
+      const leaderName = (g.leader || "").trim();
+      g._leader = leaderName ? (g.members.find(m => (m.name || "").trim() === leaderName) || null) : null;
+      g.members.forEach((m, i) => {
+        m._group = g;
+        m._idx = i;
+        // precomputed search haystack: name, title, number, group, services, targets, tagline
+        // 公司、營業項目、我有/我要也放進來:成員頁有顯示的欄位,搜尋卻找不到會讓人以為沒這個人
+        m._haystack = [m.name, m.title, m.number, g.code, g.name,
+          (m.services||[]).join(" "), (m.targets||[]).join(" "), (m.tagline||[]).join(" "),
+          m.company, m.companyPosition, m.business_items, (m.have||[]).join(" "), (m.want||[]).join(" ")
+        ].join(" ").toLowerCase();
+        memberById.set(m.id, m);
+        memberIndex.push(m);
+      });
+      g._seats.forEach(seat => seatIndex.push({ g, seat, key: seat.toLowerCase() }));
+    });
+    TOTAL_MEMBERS = memberIndex.length;
+  }
+  rebuildIndexes();
 
   /* ---------- helpers ---------- */
   function esc(s){
@@ -84,13 +91,17 @@
   /* 只認 data:image/... —— 內嵌照片是合法用法,但 data:text/html 之類的值會被塞進
      <a href> 變成一頁可導覽的內容,不給這個空間。 */
   function imgSrc(image){
-    return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image);
+    if(/^data:image\//.test(image)) return image;
+    const live = typeof window.__liveImgUrl === "function" && window.__liveImgUrl(image);
+    return live || ("images/" + encodeURIComponent(image));
   }
   /* 縮圖(tools/build-thumbs.mjs 產生):s=96px 頭像、m=480px 成員卡、l=800px 內頁大圖。
      原圖動輒 100KB 以上,拿來畫 30px 頭像是首頁慢的主因。內嵌 data: 照片沒有縮圖,用原值;
      縮圖還沒產生(或被刪)時,下面的 error 後備會改載原圖。 */
   function thumbSrc(image, size){
     if(/^data:image\//.test(image) || !/\.(jpe?g|png|webp)$/i.test(image)) return imgSrc(image);
+    const live = typeof window.__liveImgUrl === "function" && window.__liveImgUrl(image);
+    if(live) return live;
     return "images/t/" + encodeURIComponent(image.replace(/\.[^.]+$/, "") + "-" + size + ".webp");
   }
   function thumbImg(image, size, attrs){
@@ -875,6 +886,12 @@
 
   if(!isSearchHash(location.hash)) prevHash = location.hash || "#/";
   render();
+
+  window.addEventListener("groups-updated", () => {
+    rebuildIndexes();
+    buildSidebar();
+    render();
+  });
 
   // 全站瀏覽量：每次開啟網站累計一次（Worker 尚未支援 /views 時靜默隱藏此格）
   bumpView("site").then(n => { siteViews = (n == null ? "failed" : n); updateSiteViewsUI(); });

@@ -12,14 +12,18 @@
   const groupById = new Map();
   const memberById = new Map();
   const memberIndex = [];
-  GROUPS.forEach(g => {
-    groupById.set(g.id, g);
-    g.members.forEach((m, i) => {
-      m._group = g; m._idx = i;
-      memberById.set(m.id, m);
-      memberIndex.push(m);
+  function rebuildIndexes(){
+    groupById.clear(); memberById.clear(); memberIndex.length = 0;
+    GROUPS.forEach(g => {
+      groupById.set(g.id, g);
+      g.members.forEach((m, i) => {
+        m._group = g; m._idx = i;
+        memberById.set(m.id, m);
+        memberIndex.push(m);
+      });
     });
-  });
+  }
+  rebuildIndexes();
   if(!memberIndex.length) return;
 
   let cur = memberIndex[0];
@@ -31,8 +35,13 @@
   function esc(s){
     return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   }
-  function imgSrc(image){ return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image); }
+  function imgSrc(image){
+    const live = window.__liveImgUrl && window.__liveImgUrl(image);
+    return live || (/^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image));
+  }
   function thumbSrc(image, size){
+    const live = window.__liveImgUrl && window.__liveImgUrl(image);
+    if(live) return live;
     if(/^data:image\//.test(image) || !/\.(jpe?g|png|webp)$/i.test(image)) return imgSrc(image);
     return "images/t/" + encodeURIComponent(image.replace(/\.[^.]+$/, "") + "-" + size + ".webp");
   }
@@ -173,4 +182,21 @@
   const start = qid ? memberById.get(qid) : null;
   fillMembers((start || memberIndex[0])._group);
   setCurrent(start || memberIndex[0]);
+
+  window.addEventListener("groups-updated", () => {
+    const prevId = (cur && cur.id) || (memberSel && memberSel.value) || "";
+    const prevGid = (cur && cur._group && cur._group.id) || (groupSel && groupSel.value) || "";
+    rebuildIndexes();
+    fillGroups();
+    if(!memberIndex.length) return;
+    const hit = prevId ? memberById.get(prevId) : null;
+    if(hit){
+      fillMembers(hit._group);
+      setCurrent(hit);
+    }else{
+      const g = (prevGid && groupById.get(prevGid)) || memberIndex[0]._group;
+      fillMembers(g);
+      setCurrent((g && g.members && g.members[0]) || memberIndex[0]);
+    }
+  });
 })();

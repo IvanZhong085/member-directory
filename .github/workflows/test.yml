@@ -45,6 +45,7 @@ jobs:
           node --check admin.js
           node --check admin-logic.js
           node --check popup-ad.js
+          node --check data-fresh.js
           node --check tools/build-data.mjs
           # Worker 是 ES module,--check 需要 .mjs 副檔名
           cp worker/publish-relay.js /tmp/worker-check.mjs
@@ -82,6 +83,9 @@ jobs:
 
       - name: 公司資料安全合併測試
         run: node tests/company-merge.test.mjs
+
+      - name: 領先即時上線（Worker R2 Live Overlay）測試
+        run: node tests/live-publish.test.mjs
 
       - name: 死程式碼掃描
         run: node tools/check-dead-code.mjs
@@ -124,6 +128,10 @@ jobs:
       - name: 驗證流量分析(留空不載入、夥伴頁路徑、3 分鐘事件、點擊事件、notrack)
         if: ${{ !cancelled() }}
         run: node tests/analytics-browser.test.mjs
+
+      - name: 驗證即時上線（/live 熱更新與後台編輯操作）
+        if: ${{ !cancelled() }}
+        run: node tests/live-browser.test.mjs
 
   # main 上出問題就開 issue 通知(PR 上的失敗 PR 頁面本來就看得到,不另外通知)
   notify:
