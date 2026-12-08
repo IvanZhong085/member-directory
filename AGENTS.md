@@ -2,6 +2,8 @@
 
 這份檔案給任何接手這個 repo 的 AI 助手（Antigravity、Gemini、Claude、Copilot…）讀。**動手前先讀完這份，再讀 `docs/DECISIONS.md`（為什麼這樣做）和 `docs/ROADMAP.md`（還沒做的事）。**
 
+> **狀態標記**：文件裡 ✅ = 已解決、已上線，**不要重做**；⏳ = 未解決；🙋 = 需要 Ivan 本人（帳號登入或拍板）。哪些做完、哪些還沒做，以 `docs/ROADMAP.md` 的「⏳ 未解決」與「✅ 已解決」兩節為準。做完一項就把 ⏳ 改成 ✅ 並寫上 PR 編號與日期。
+
 ## 這是什麼
 
 BNI 雲榮鑽石分會（雲林）的會員名錄網站。純靜態網站，放在 GitHub Pages：<https://ivanzhong085.github.io/member-directory/>。
@@ -85,6 +87,6 @@ node tests/admin-fast-load-browser.test.mjs
 ## 改東西的流程
 
 1. 從 main 開分支，改完開 PR（說明用繁體中文：為什麼、改了什麼、怎麼測、回滾點）。
-2. CI 綠燈（已知會紅的項目見 `docs/ROADMAP.md`），在 `docs/ROLLBACK.md` 記回滾點。
+2. CI 綠燈（已知會紅的 ⏳ 項目見 `docs/ROADMAP.md`），在 `docs/ROLLBACK.md` 記回滾點。
 3. 合併後到正式站實測一次，再回報 Ivan。
-4. 新的設計決定寫進 `docs/DECISIONS.md`，新的待辦寫進 `docs/ROADMAP.md`，讓下一個接手的人（或 AI）知道為什麼。
+4. 新的設計決定寫進 `docs/DECISIONS.md`（標 ✅ 與 PR、日期），新的待辦寫進 `docs/ROADMAP.md`（標 ⏳）；做完的待辦改成 ✅ 移到「已解決」，讓下一個接手的人（或 AI）不會重做。

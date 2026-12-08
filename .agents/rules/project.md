@@ -6,6 +6,8 @@ trigger: always_on
 
 動手前先讀 repo 根目錄的 `AGENTS.md`，再讀 `docs/DECISIONS.md`（為什麼這樣做）和 `docs/ROADMAP.md`（待辦與已知問題）。
 
+文件裡 ✅ = 已解決、已上線，不要重做；⏳ = 未解決；🙋 = 需要 Ivan 本人。以 `docs/ROADMAP.md` 為準。
+
 最重要的幾條（完整版在 AGENTS.md）：
 
 - 用繁體中文溝通與寫文件；從第一性原理找根本原因，量測後再動手。
