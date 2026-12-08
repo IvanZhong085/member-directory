@@ -2342,7 +2342,7 @@ const GROUPS = [
           "工程配合專業工班、工程材料廠商",
           "設計施工步步深耕，品質承諾代代傳承"
         ],
-        "image": "g11_m_mxdbg0w4r44_x_6024b8dd29.webp",
+        "image": "g11_m_mxdbg0w4r44_x_e06c7a6998.jpg",
         "card": "g11_m_mxdbg0w4r44_card_34e41f84a8.jpg",
         "products": [
           "g11_m_mxdbg0w4r44_p1_d5d1cf869b.jpg"
@@ -2352,7 +2352,7 @@ const GROUPS = [
         "website": "",
         "dataIssue": true,
         "claimedFrom": "p_mxcy6asu939u",
-        "updatedAt": "2026-12-07T13:38:39.666Z"
+        "updatedAt": "2026-12-07T14:13:59.630Z"
       }
     ],
     "id": "g11",
@@ -2670,7 +2670,7 @@ const GROUPS = [
         "companyPosition": "總經理"
       },
       {
-        "id": "g6_m_mxdciwr120dt",
+        "id": "g6_m_mxdclz0j39m",
         "number": "",
         "name": "蔡妤蓁",
         "title": "中小企業數位轉型",
@@ -2700,7 +2700,7 @@ const GROUPS = [
         "website": "https://www.digiksp.com/",
         "dataIssue": true,
         "claimedFrom": "p_mx31mk1h2wn",
-        "updatedAt": "2026-12-07T14:08:45.133Z"
+        "updatedAt": "2026-12-07T14:11:08.036Z"
       }
     ],
     "id": "g6",
