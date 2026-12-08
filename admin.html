@@ -6,7 +6,7 @@
 <title>雲榮鑽石分會 · 後台編輯器</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="stylesheet" href="styles.css?v=7">
+<link rel="stylesheet" href="styles.css?v=8">
 <style>
   /* ★ hidden 屬性必須贏過任何 display 宣告。
      瀏覽器對 [hidden] 的預設是 display:none,但那是**作者樣式表可以蓋掉**的預設值 ——
@@ -76,7 +76,7 @@
   @media (max-width:560px){ .row2{grid-template-columns:1fr;} }
 
   .mem-list{display:flex; flex-direction:column; gap:14px;}
-  .mem-card{border:1px solid var(--border); border-radius:var(--radius); padding:16px; background:#fff; display:grid; grid-template-columns:150px 1fr; gap:16px;}
+  .mem-card{border:1px solid var(--border); border-radius:var(--radius); padding:16px; background:#fff; display:grid; grid-template-columns:150px 1fr; gap:16px; content-visibility:auto; contain-intrinsic-size:auto 560px;}
   @media (max-width:640px){ .mem-card{grid-template-columns:1fr;} }
   .mem-photo-col{display:flex; flex-direction:column; gap:8px;}
   .mem-photo{width:100%; aspect-ratio:4/4.6; object-fit:cover; border-radius:10px; background:linear-gradient(160deg,#F3F4F6,#E8EAEE); display:block;}
@@ -716,6 +716,6 @@
 <script src="site-config.js?v=2"></script>
 <script src="csv-schema.js?v=3"></script>
 <script src="admin-logic.js?v=4"></script>
-<script src="admin.js?v=15"></script>
+<script src="admin.js?v=16"></script>
 </body>
 </html>

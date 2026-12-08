@@ -50,6 +50,7 @@ body{
 a{color:inherit;text-decoration:none;}
 img{max-width:100%;}
 button{font-family:inherit;}
+a, button, input, select{touch-action:manipulation;}
 
 ::selection{background:var(--red-100); color:var(--red-deep);}
 
@@ -292,7 +293,8 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
   border:1px solid var(--border); border-radius:var(--radius-lg);
   padding:22px 22px 20px; cursor:pointer;
   display:flex; flex-direction:column; gap:14px;
-  transition:transform .22s var(--ease), box-shadow .22s var(--ease), border-color .22s var(--ease);
+  content-visibility:auto; contain-intrinsic-size:auto 240px;
+  transition:transform .12s var(--ease), box-shadow .12s var(--ease), border-color .12s var(--ease);
 }
 .group-card:hover{transform:translateY(-4px); border-color:var(--red-200); box-shadow:var(--shadow-lg);}
 .group-card-top{display:flex; align-items:center; justify-content:space-between;}
@@ -304,13 +306,13 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
   background:var(--red-50); color:var(--red);
   font-weight:900; font-size:16px; letter-spacing:.03em;
   border:1.5px solid var(--red-100);
-  transition:background .22s var(--ease), color .22s var(--ease), border-color .22s var(--ease);
+  transition:background .12s var(--ease), color .12s var(--ease), border-color .12s var(--ease);
 }
 .group-card:hover .group-code{background:var(--red); color:#fff; border-color:var(--red);}
 .group-arrow{
   width:32px; height:32px; border-radius:50%;
   display:flex; align-items:center; justify-content:center; color:var(--faint);
-  transition:color .22s var(--ease), background .22s var(--ease), transform .22s var(--ease);
+  transition:color .12s var(--ease), background .12s var(--ease), transform .12s var(--ease);
 }
 .group-arrow svg{width:17px; height:17px;}
 .group-card:hover .group-arrow{color:var(--red); background:var(--red-50); transform:translateX(3px);}
@@ -404,11 +406,12 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
 .member-card{
   background:#fff; border:1px solid var(--border); border-radius:var(--radius-lg);
   overflow:hidden; cursor:pointer; display:flex; flex-direction:column;
-  transition:transform .22s var(--ease), box-shadow .22s var(--ease), border-color .22s var(--ease);
+  content-visibility:auto; contain-intrinsic-size:auto 240px;
+  transition:transform .12s var(--ease), box-shadow .12s var(--ease), border-color .12s var(--ease);
 }
 .member-card:hover{transform:translateY(-4px); border-color:var(--red-200); box-shadow:var(--shadow-lg);}
 .member-photo-wrap{position:relative; overflow:hidden; aspect-ratio:4/4.6; background:var(--photo-grad);}
-.member-photo{width:100%; height:100%; object-fit:cover; display:block; transition:transform .35s var(--ease);}
+.member-photo{width:100%; height:100%; object-fit:cover; display:block; transition:transform .18s var(--ease);}
 .member-card:hover .member-photo{transform:scale(1.045);}
 .member-photo-none{width:100%; height:100%; display:flex; flex-direction:column; gap:8px; align-items:center; justify-content:center; color:var(--muted); font-size:12px; font-weight:600;}
 .member-photo-none svg{width:34px; height:34px; opacity:.5;}
@@ -555,8 +558,8 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
 }
 
 /* ============ Entrance animation ============ */
-@keyframes fadeUp{from{opacity:0; transform:translateY(14px);} to{opacity:1; transform:translateY(0);}}
-.anim{animation:fadeUp .5s var(--ease) both; animation-delay:calc(var(--i, 0) * 40ms);}
+@keyframes fadeUp{from{opacity:.9; transform:translateY(3px);} to{opacity:1; transform:translateY(0);}}
+.anim{animation:fadeUp .08s var(--ease) both;}
 @media (prefers-reduced-motion: reduce){
   *{animation:none !important; transition:none !important;}
   html{scroll-behavior:auto;}
@@ -570,7 +573,7 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
     position:fixed; top:0; left:0; bottom:0; z-index:60;
     width:284px; max-width:86vw; max-height:none;
     border:0; border-right:1px solid var(--border); border-radius:0;
-    transform:translateX(-105%); transition:transform .28s var(--ease);
+    transform:translateX(-105%); transition:transform .16s var(--ease);
     box-shadow:var(--shadow-lg);
   }
   body.dir-open .dir-sidebar{transform:none;}

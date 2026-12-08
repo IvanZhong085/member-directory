@@ -30,7 +30,8 @@
     return null;
   }
   function updateSiteViewsUI(){
-    const el = document.getElementById("stat-views");
+    const homeEl = viewCache.get("home");
+    const el = document.getElementById("stat-views") || (homeEl && homeEl.querySelector("#stat-views"));
     if(!el) return;
     if(typeof siteViews === "number"){
       const num = el.querySelector(".stat-num");
@@ -42,9 +43,14 @@
 
   /* ---------- data indexes ---------- */
   const byId = new Map();
+  const memberById = new Map();
   const memberIndex = [];
+  const viewCache = new Map();
   GROUPS.forEach(g => {
     byId.set(g.id, g);
+    g._seats = recruitList(g);
+    const leaderName = (g.leader || "").trim();
+    g._leader = leaderName ? (g.members.find(m => (m.name || "").trim() === leaderName) || null) : null;
     g.members.forEach((m, i) => {
       m._group = g;
       m._idx = i;
@@ -54,6 +60,7 @@
         (m.services||[]).join(" "), (m.targets||[]).join(" "), (m.tagline||[]).join(" "),
         m.company, m.companyPosition, m.business_items, (m.have||[]).join(" "), (m.want||[]).join(" ")
       ].join(" ").toLowerCase();
+      memberById.set(m.id, m);
       memberIndex.push(m);
     });
   });
@@ -99,6 +106,7 @@
   /* 招募席次:後台填表時難免留下空白列或同一席打兩次,顯示前先清一次;
      順序照後台輸入的,組長排的先後就是他們最想先找到的專業。 */
   function recruitList(g){
+    if(g._seats) return g._seats;
     const out = [];
     // 後台一律存陣列;萬一有人手改 data.js 成字串,整站不能因此白屏
     (Array.isArray(g.recruiting) ? g.recruiting : []).forEach(x => {
@@ -111,6 +119,7 @@
      比對前先 trim,後台填表時名字尾端多個空白很常見,不該因此讓組長標示消失;
      沒填組長就直接回 null,免得空字串跟沒名字的成員對上。 */
   function leaderOf(g){
+    if("_leader" in g) return g._leader;
     const name = (g.leader || "").trim();
     if(!name) return null;
     return g.members.find(m => (m.name || "").trim() === name) || null;
@@ -167,13 +176,45 @@
     </div>`;
   }
 
-  function memberCardHTML(m, i, showGroup){
+  const preloadedImgs = new Set();
+  function preloadImg(src){
+    if(!src || /^data:/.test(src) || preloadedImgs.has(src)) return;
+    preloadedImgs.add(src);
+    const img = new Image();
+    img.decoding = "async";
+    img.src = src;
+  }
+  function preloadMemberLarge(m){ if(m && m.image) preloadImg(thumbSrc(m.image, "l")); }
+  function preloadGroupMembers(g){
+    if(!g || !g.members) return;
+    g.members.slice(0, 6).forEach(m => { if(m.image) preloadImg(thumbSrc(m.image, "m")); });
+  }
+  const scheduleIdle = window.requestIdleCallback
+    ? fn => window.requestIdleCallback(fn, { timeout: 300 })
+    : fn => setTimeout(fn, 60);
+
+  let qrPromise = null;
+  function ensureQRCode(){
+    if(typeof qrcode === "function") return Promise.resolve();
+    if(!qrPromise){
+      qrPromise = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "qrcode.js";
+        s.onload = () => resolve();
+        s.onerror = () => { qrPromise = null; reject(new Error("qrcode load failed")); };
+        document.head.appendChild(s);
+      });
+    }
+    return qrPromise;
+  }
+
+  function memberCardHTML(m, i, showGroup, noAnim){
     const sub = showGroup ? `${esc(m.title)} · ${esc(m._group.code)} ${esc(m._group.name)}` : esc(m.title);
     /* 組長標示:卡片看得到「組長」兩個字,aria-label 就得一起唸,語音控制的人才對得上(WCAG 2.5.3) */
     const isLeader = leaderOf(m._group) === m;
     const label = isLeader ? `${esc(m.name)}，組長，${esc(m.title)}` : `${esc(m.name)}，${esc(m.title)}`;
     return `
-      <a class="member-card anim" style="--i:${Math.min(i,14)}" href="#/member/${encodeURIComponent(m.id)}" aria-label="${label}">
+      <a class="member-card${noAnim ? "" : " anim"}"${noAnim ? "" : ` style="--i:${Math.min(i,14)}"`} href="#/member/${encodeURIComponent(m.id)}" aria-label="${label}">
         ${photoCard(m)}
         <div class="member-info">
           <div class="member-name">${esc(m.name)}${isLeader ? `<span class="leader-tag">${I.crown}組長</span>` : ""}</div>
@@ -236,7 +277,8 @@
      Search is a real route (#/search/關鍵字) written with history.replaceState,
      so the browser Back button can return to (or leave) search results cleanly. */
   let prevHash = "#/";
-  let searchTimer = null;
+  let searchRaf = 0;
+  let isComposing = false;
 
   /* 記住每個頁面離開時的捲動位置：按上一頁/下一頁回來時還原原位，
      點站內連結前進則清掉目的地的紀錄、從頁首開始。 */
@@ -266,7 +308,7 @@
       syncSearchCleared();
       const mid = safeDecode(hash.slice(9));
       renderMember(mid);
-      const mm = memberIndex.find(x => x.id === mid);
+      const mm = memberById.get(mid);
       setActiveGroup(mm ? mm._group.id : null);
     } else {
       syncSearchCleared();
@@ -285,6 +327,12 @@
 
   /* ---------- views ---------- */
   function renderHome(){
+    const cached = viewCache.get("home");
+    if(cached){
+      app.replaceChildren(cached);
+      updateSiteViewsUI();
+      return;
+    }
     let html = `
       <section class="hero">
         <svg class="hero-deco" viewBox="0 0 300 300" fill="none" aria-hidden="true">
@@ -357,7 +405,11 @@
         </a>`;
     });
     html += `</div>`;
-    app.innerHTML = html;
+    const rootEl = document.createElement("div");
+    rootEl.className = "view-root";
+    rootEl.innerHTML = html;
+    viewCache.set("home", rootEl);
+    app.replaceChildren(rootEl);
   }
 
   /* 招募席次橫幅:席次是來賓最關心的「我的產業還有沒有位子」,放在組名正下方、成員格之前。
@@ -384,6 +436,12 @@
   function renderGroup(gid){
     const g = byId.get(gid);
     if(!g){ return renderNotFound("找不到這個分組"); }
+    const cacheKey = "group:" + gid;
+    const cached = viewCache.get(cacheKey);
+    if(cached){
+      app.replaceChildren(cached);
+      return;
+    }
     /* 有招募席次的組,參訪按鈕由招募橫幅提供;沒席次的組才補一顆小按鈕,免得一頁兩顆。 */
     const seats = recruitList(g);
     const hasRecruiting = seats.length > 0;
@@ -413,18 +471,25 @@
       <div class="grid-members">`;
     g.members.forEach((m, i) => { html += memberCardHTML(m, i, false); });
     html += `</div>`;
-    app.innerHTML = html;
+    const rootEl = document.createElement("div");
+    rootEl.className = "view-root";
+    rootEl.innerHTML = html;
+    viewCache.set(cacheKey, rootEl);
+    app.replaceChildren(rootEl);
   }
 
   function renderMember(mid){
-    const m = memberIndex.find(x => x.id === mid);
+    const m = memberById.get(mid);
     if(!m){ return renderNotFound("找不到這位成員"); }
     const g = m._group;
     const prev = g.members[m._idx - 1] || null;
     const next = g.members[m._idx + 1] || null;
 
+    const previewBg = m.image && !/^data:/.test(m.image)
+      ? ` style="background-image:url('${esc(thumbSrc(m.image, "m"))}');background-size:cover;background-position:center"`
+      : "";
     const photo = m.image
-      ? `<div class="detail-photo-wrap">${thumbImg(m.image, "l", `class="detail-photo" alt="${esc(m.name)} 的照片" fetchpriority="high"`)}</div>`
+      ? `<div class="detail-photo-wrap"${previewBg}>${thumbImg(m.image, "l", `class="detail-photo" alt="${esc(m.name)} 的照片" fetchpriority="high" decoding="async"`)}</div>`
       : `<div class="detail-photo-wrap"><div class="detail-photo-none">${I.camera}<span>照片待補</span></div></div>`;
 
     /* 「我有…／我要…／所屬公司／主要營業項目」有資料才出卡:一排虛線「待補充」對訪客
@@ -514,14 +579,14 @@
           <div class="extra-sec">
             <div class="info-head"><span class="info-icon">${I.idcard}</span><span class="info-label">名片</span></div>
             <a class="card-img-link" href="${esc(imgSrc(m.card))}" target="_blank" rel="noopener" title="點擊看原圖">
-              <img class="card-img" src="${esc(imgSrc(m.card))}" alt="${esc(m.name)} 的名片" loading="lazy">
+              ${thumbImg(m.card, "l", `class="card-img" alt="${esc(m.name)} 的名片" loading="lazy" decoding="async"`)}
             </a>
           </div>` : ""}
           ${(m.products || []).length ? `
           <div class="extra-sec">
             <div class="info-head"><span class="info-icon">${I.box}</span><span class="info-label">商品／服務照片</span><span class="section-count" style="margin-left:auto;">${(m.products || []).length} 張</span></div>
             <div class="product-grid">
-              ${(m.products || []).map((p, i) => `<a href="${esc(imgSrc(p))}" target="_blank" rel="noopener" title="點擊看原圖"><img src="${esc(imgSrc(p))}" alt="${esc(m.name)} 的商品照片 ${i + 1}" loading="lazy"></a>`).join("")}
+              ${(m.products || []).map((p, i) => `<a href="${esc(imgSrc(p))}" target="_blank" rel="noopener" title="點擊看原圖">${thumbImg(p, "m", `alt="${esc(m.name)} 的商品照片 ${i + 1}" loading="lazy" decoding="async"`)}</a>`).join("")}
             </div>
           </div>` : ""}
         </div>` : ""}
@@ -552,6 +617,7 @@
       </nav>`;
     app.innerHTML = html;
     wireShareBar(m);
+    scheduleIdle(() => { preloadMemberLarge(prev); preloadMemberLarge(next); });
 
     // 計入這位成員的瀏覽數；回來後若已離開此頁就不更新（避免把數字寫到別人頁上）
     const targetHash = "#/member/" + encodeURIComponent(m.id);
@@ -603,19 +669,30 @@
     const qrBtn = document.getElementById("share-qr-btn");
     const qrPanel = document.getElementById("share-qr-panel");
     let qrDrawn = false;
-    if(qrBtn && qrPanel) qrBtn.addEventListener("click", () => {
-      const show = qrPanel.hidden;
-      qrPanel.hidden = !show;
-      qrBtn.setAttribute("aria-expanded", show ? "true" : "false");
-      if(show && !qrDrawn){
-        qrDrawn = true;
-        const cv = document.getElementById("share-qr-canvas");
-        const src = ShareTools.makeQRCanvas(url, 600);
-        cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
-        const u = document.getElementById("share-qr-url");
-        if(u) u.textContent = ShareTools.displayUrl(m);
-      }
-    });
+    if(qrBtn && qrPanel){
+      const warmQR = () => { ensureQRCode().catch(() => {}); };
+      qrBtn.addEventListener("pointerenter", warmQR, { once: true });
+      qrBtn.addEventListener("touchstart", warmQR, { once: true, passive: true });
+      qrBtn.addEventListener("click", async () => {
+        const show = qrPanel.hidden;
+        qrPanel.hidden = !show;
+        qrBtn.setAttribute("aria-expanded", show ? "true" : "false");
+        if(show && !qrDrawn){
+          try{
+            await ensureQRCode();
+            if(typeof ShareTools === "undefined" || typeof qrcode !== "function") return;
+            qrDrawn = true;
+            const cv = document.getElementById("share-qr-canvas");
+            const src = ShareTools.makeQRCanvas(url, 600);
+            cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
+            const u = document.getElementById("share-qr-url");
+            if(u) u.textContent = ShareTools.displayUrl(m);
+          }catch(_){
+            qrDrawn = false;
+          }
+        }
+      });
+    }
 
     const vcardBtn = document.getElementById("share-vcard");
     if(vcardBtn) vcardBtn.addEventListener("click", () => ShareTools.downloadVCard(m));
@@ -652,7 +729,7 @@
     } else {
       if(results.length){
         html += `<div class="grid-members">`;
-        results.forEach((m, i) => { html += memberCardHTML(m, i, true); });
+        results.forEach((m, i) => { html += memberCardHTML(m, i, true, true); });
         html += `</div>`;
       }
       if(seats.length){
@@ -660,9 +737,9 @@
           <section class="seat-results" aria-labelledby="seat-results-title">
             <h2 id="seat-results-title">招募中的席次 <span class="section-count">${seats.length} 筆</span></h2>
             <div class="seat-grid">`;
-        seats.forEach((s, i) => {
+        seats.forEach(s => {
           html += `
-              <div class="seat-card anim" style="--i:${Math.min(i,14)}">
+              <div class="seat-card">
                 <div class="seat-name">${esc(s.seat)}</div>
                 <div class="seat-group">${esc(s.g.code)}・${esc(s.g.name)} 正在找這個專業</div>
                 <a class="seat-cta" href="visitor.html?g=${encodeURIComponent(s.g.id)}&q=${qParam}">${I.ticket} 我是這個專業,我要參訪</a>
@@ -698,25 +775,56 @@
     }
   }
   function exitSearch(refocus){
-    clearTimeout(searchTimer);
+    cancelAnimationFrame(searchRaf);
     searchInput.value = "";
     searchClear.hidden = true;
     if(isSearchHash(location.hash)) history.replaceState(null, "", prevHash || "#/");
     render();
     if(refocus) searchInput.focus();
   }
-
-  searchInput.addEventListener("input", () => {
+  function scheduleSearch(){
     searchClear.hidden = !searchInput.value;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(commitSearch, 140);
-  });
+    if(isComposing) return;
+    cancelAnimationFrame(searchRaf);
+    if(!searchInput.value){
+      if(isSearchHash(location.hash)) exitSearch(false);
+      return;
+    }
+    if(!searchInput.value.trim()){
+      if(isSearchHash(location.hash)) searchRaf = requestAnimationFrame(commitSearch);
+      return;
+    }
+    searchRaf = requestAnimationFrame(commitSearch);
+  }
+
+  searchInput.addEventListener("compositionstart", () => { isComposing = true; });
+  searchInput.addEventListener("compositionend", () => { isComposing = false; scheduleSearch(); });
+  searchInput.addEventListener("input", scheduleSearch);
   searchClear.addEventListener("click", () => exitSearch(true));
   searchInput.addEventListener("keydown", e => { if(e.key === "Escape") exitSearch(true); });
 
+  /* ---------- intent preloading ---------- */
+  function preloadFromTarget(target){
+    const a = target && target.closest && target.closest('a[href^="#/"]');
+    if(!a) return;
+    const href = a.getAttribute("href");
+    if(href.startsWith("#/group/")){
+      preloadGroupMembers(byId.get(safeDecode(href.slice(8))));
+    } else if(href.startsWith("#/member/")){
+      preloadMemberLarge(memberById.get(safeDecode(href.slice(9))));
+    }
+  }
+  document.addEventListener("mouseover", e => {
+    const a = e.target && e.target.closest && e.target.closest('a[href^="#/"]');
+    if(!a || (e.relatedTarget && a.contains(e.relatedTarget))) return;
+    preloadFromTarget(a);
+  }, { passive: true });
+  document.addEventListener("touchstart", e => preloadFromTarget(e.target), { passive: true });
+  document.addEventListener("focusin", e => preloadFromTarget(e.target), { passive: true });
+
   /* ---------- navigation wiring ---------- */
   window.addEventListener("hashchange", () => {
-    clearTimeout(searchTimer);
+    cancelAnimationFrame(searchRaf);
     const hash = location.hash || "#/";
     if(!isSearchHash(hash)) prevHash = hash;
     closeDrawer();

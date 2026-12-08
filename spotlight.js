@@ -8,22 +8,43 @@
   const textEl = $("sp-text"), canvasHost = $("sp-canvas");
   const mini = $("sp-mini"), live = $("live-region");
 
-  /* 建索引(與 app.js 相同的 _group/_idx 附掛) */
+  /* 建索引(與 app.js 相同的 _group/_idx 附掛 + Map O(1) 查詢) */
+  const groupById = new Map();
+  const memberById = new Map();
   const memberIndex = [];
-  GROUPS.forEach(g => g.members.forEach((m, i) => {
-    m._group = g; m._idx = i; memberIndex.push(m);
-  }));
+  GROUPS.forEach(g => {
+    groupById.set(g.id, g);
+    g.members.forEach((m, i) => {
+      m._group = g; m._idx = i;
+      memberById.set(m.id, m);
+      memberIndex.push(m);
+    });
+  });
   if(!memberIndex.length) return;
 
   let cur = memberIndex[0];
   let style = "warm";
   let fmt = "portrait";
   let renderSeq = 0;
+  let drawnKey = "";
 
   function esc(s){
     return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   }
   function imgSrc(image){ return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image); }
+  function thumbSrc(image, size){
+    if(/^data:image\//.test(image) || !/\.(jpe?g|png|webp)$/i.test(image)) return imgSrc(image);
+    return "images/t/" + encodeURIComponent(image.replace(/\.[^.]+$/, "") + "-" + size + ".webp");
+  }
+  document.addEventListener("error", e => {
+    const t = e.target;
+    if(t && t.tagName === "IMG" && t.dataset.full && t.getAttribute("src") !== t.dataset.full){
+      t.src = t.dataset.full;
+    }
+  }, true);
+  const scheduleIdle = window.requestIdleCallback
+    ? fn => window.requestIdleCallback(fn, { timeout: 300 })
+    : fn => setTimeout(fn, 60);
 
   /* ---------- 選單 ---------- */
   function fillGroups(){
@@ -44,9 +65,11 @@
       }
       memberSel.value = m.id;
     }
-    const ph = m.image
-      ? `<img src="${esc(imgSrc(m.image))}" alt="">`
-      : `<span class="sp-mini-ph">${esc((m.name||"?").charAt(0))}</span>`;
+    let ph = `<span class="sp-mini-ph">${esc((m.name||"?").charAt(0))}</span>`;
+    if(m.image){
+      const full = imgSrc(m.image), src = thumbSrc(m.image, "s");
+      ph = `<img src="${esc(src)}"${src !== full ? ` data-full="${esc(full)}"` : ""} alt="" decoding="async">`;
+    }
     mini.innerHTML = `${ph}<div><div class="sp-mini-name">${esc(m.name)}</div><div class="sp-mini-title">${esc(m.title)}</div></div>
       <a class="sp-mini-link" href="./#/member/${encodeURIComponent(m.id)}" target="_blank" rel="noopener">內頁 ↗</a>`;
     textEl.value = ShareTools.postText(m, style);
@@ -57,15 +80,23 @@
       u.searchParams.set("m", m.id);
       history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString());
     }catch(_){}
+    scheduleIdle(() => {
+      const idx = memberIndex.indexOf(cur);
+      ShareTools.preloadImage(memberIndex[(idx + 1) % memberIndex.length]);
+      ShareTools.preloadImage(memberIndex[(idx - 1 + memberIndex.length) % memberIndex.length]);
+    });
   }
 
   /* ---------- 分享卡預覽 ---------- */
   async function drawCard(){
     const seq = ++renderSeq;
+    const key = cur.id + "|" + fmt;
+    drawnKey = "";
     const c = await ShareTools.renderCard(cur, fmt);
     if(seq !== renderSeq) return;         // 使用者已切到別人,丟棄舊結果
     canvasHost.width = c.width; canvasHost.height = c.height;
     canvasHost.getContext("2d").drawImage(c, 0, 0);
+    drawnKey = key;
   }
 
   /* ---------- 複製 ---------- */
@@ -90,13 +121,13 @@
 
   /* ---------- 事件 ---------- */
   groupSel.addEventListener("change", () => {
-    const g = GROUPS.find(x => x.id === groupSel.value);
+    const g = groupById.get(groupSel.value);
     if(!g) return;
     fillMembers(g);
     setCurrent(g.members[0]);
   });
   memberSel.addEventListener("change", () => {
-    const m = memberIndex.find(x => x.id === memberSel.value);
+    const m = memberById.get(memberSel.value);
     if(m) setCurrent(m);
   });
   $("sp-prev").addEventListener("click", () => {
@@ -126,14 +157,20 @@
   $("sp-copy").addEventListener("click", e => copyText(textEl.value, e.currentTarget));
   $("sp-copy-ai").addEventListener("click", e => copyText(ShareTools.aiPrompt(cur), e.currentTarget));
   $("sp-download").addEventListener("click", async () => {
+    const key = cur.id + "|" + fmt;
+    const filename = "聚光燈_" + (cur.name||"member") + (fmt === "square" ? "_1x1" : "_4x5") + ".png";
+    if(drawnKey === key && canvasHost.width){
+      ShareTools.downloadCanvas(canvasHost, filename);
+      return;
+    }
     const c = await ShareTools.renderCard(cur, fmt);   // 用原始尺寸重繪,確保輸出不是縮圖
-    ShareTools.downloadCanvas(c, "聚光燈_" + (cur.name||"member") + (fmt === "square" ? "_1x1" : "_4x5") + ".png");
+    ShareTools.downloadCanvas(c, filename);
   });
 
   /* ---------- 啟動(支援 ?m=<id> 直接帶入) ---------- */
   fillGroups();
   const qid = new URLSearchParams(location.search).get("m");
-  const start = qid ? memberIndex.find(x => x.id === qid) : null;
+  const start = qid ? memberById.get(qid) : null;
   fillMembers((start || memberIndex[0])._group);
   setCurrent(start || memberIndex[0]);
 })();

@@ -8,7 +8,8 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet"></noscript>
 <style>
   :root{
     --red:#C8102E; --red-dark:#A50D26; --red-deep:#7C0A1D;
@@ -233,16 +234,16 @@
   .sheet.single .mast-title{font-size:32px; line-height:1.15; letter-spacing:0; padding-right:180px;}
   .sheet.single .mast-date{position:absolute; top:9px; right:0; margin:0; font-size:16px; line-height:1.2; letter-spacing:0;}
   .sheet.single .grid{display:grid; flex:none; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; --s:1;}
-  .sheet.single .g{break-inside:avoid; margin-bottom:8px; align-self:start;}
-  .sheet.single .g-h{font-size:24px; line-height:1.2; padding:4px 5px; margin-bottom:2px; border-radius:2px; white-space:normal; overflow:visible; box-shadow:none;}
+  .sheet.single .g{break-inside:avoid; margin-bottom:6px; align-self:start;}
+  .sheet.single .g-h{font-size:23px; line-height:1.35; padding:3px 5px; margin-bottom:2px; border-radius:2px; white-space:normal; overflow:visible; box-shadow:none;}
   .sheet.single .g-list{padding:0;}
   .sheet.single .g-list li{padding:2px 5px; margin:0; break-inside:avoid;}
   .sheet.single .g-list li:nth-child(even){background:#F2F3F5;}
-  .sheet.single .n{font-size:29px; line-height:1.2; font-weight:900; letter-spacing:0; white-space:normal;}
-  .sheet.single .details{display:block; margin-top:2px; font-size:24px; line-height:1.15; overflow-wrap:anywhere;}
-  .sheet.single .company{display:inline; font-size:24px; line-height:inherit; font-weight:500; color:#202127;}
-  .sheet.single .position{display:inline; font-size:24px; line-height:inherit; color:#454A54;}
-  .sheet.single .detail-sep{color:#777C86; font-size:24px;}
+  .sheet.single .n{font-size:24px; line-height:1.48; font-weight:900; letter-spacing:0; white-space:normal;}
+  .sheet.single .details{display:block; margin-top:0; font-size:20px; line-height:1.48; overflow-wrap:anywhere;}
+  .sheet.single .company{display:inline; font-size:20px; line-height:inherit; font-weight:500; color:#202127;}
+  .sheet.single .position{display:inline; font-size:20px; line-height:inherit; color:#454A54;}
+  .sheet.single .detail-sep{color:#777C86; font-size:20px;}
   .sheet.single .foot{display:none;}
   .sheet.single .large-brand{display:block; font-size:22px; line-height:1; font-weight:900; color:var(--red);}
   .sheet.single .foot-qr{gap:5px;}
@@ -265,13 +266,14 @@
     .sheet.single:not(.exporting) .company,
     .sheet.single:not(.exporting) .position,
     .sheet.single:not(.exporting) .detail-sep{font-size:16px;}
-    .sheet.single:not(.exporting) .details{margin-top:3px; line-height:1.4;}
+    .sheet.single:not(.exporting) .details{margin-top:3px; line-height:1.48;}
     .sheet.single:not(.exporting) .g-list li{padding:6px 8px;}
   }
   /* 螢幕放大用的 zoom 只給畫面看;列印一律回到原尺寸。 */
   @media print{.sheet{zoom:1 !important;}}
 </style>
 <style id="large-page-size"></style>
+<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"*admin.html*"}},{"not":{"href_matches":"*notrack*"}},{"not":{"href_matches":"*noad*"}},{"not":{"selector_matches":"[download],[target=_blank]"}}]},"eagerness":"moderate"}]}</script>
 </head>
 <body>
 
@@ -429,7 +431,7 @@
      這就是「12 組剛好排滿留白區」的機制。 */
   var grid = document.getElementById("grid");
   var sheet = document.querySelector(".sheet");
-  var scale = 1, guard = 0;
+  var scale = 1;
   function overflowPx(targetGrid){
     targetGrid = targetGrid || grid;
     var mx = 0;
@@ -440,6 +442,38 @@
     return mx - targetGrid.getBoundingClientRect().bottom;
   }
   function setScale(v, targetGrid){ scale = v; (targetGrid || grid).style.setProperty("--s", scale.toFixed(2)); }
+  function fitScaleBinary(targetGrid, loInt, hiInt, initialInt){
+    var memo = new Map();
+    function overAt(sInt){
+      if(memo.has(sInt)) return memo.get(sInt);
+      setScale(sInt / 100, targetGrid);
+      var ov = overflowPx(targetGrid);
+      memo.set(sInt, ov);
+      return ov;
+    }
+    var lo = loInt, hi = hiInt, best = loInt;
+    var ovInit = overAt(initialInt);
+    if(ovInit <= 0){
+      best = initialInt;
+      if(initialInt === hiInt) return best;
+      lo = initialInt + 1;
+    } else {
+      hi = initialInt - 1;
+      var gh = targetGrid.getBoundingClientRect().height;
+      var guess = Math.max(lo, Math.min(hi, Math.floor(initialInt * gh / Math.max(1, gh + ovInit))));
+      if(guess >= lo && guess <= hi){
+        if(overAt(guess) <= 0){ best = guess; lo = guess + 1; }
+        else hi = guess - 1;
+      }
+    }
+    while(lo <= hi){
+      var mid = (lo + hi) >> 1;
+      if(overAt(mid) <= 0){ best = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    setScale(best / 100, targetGrid);
+    return best;
+  }
   function fitGrid(targetGrid){
     if(targetGrid.closest(".sheet.internal")){
       // 以原第二張的字級排版；列印的 279mm 版心依比例縮小。
@@ -447,18 +481,17 @@
       setScale(targetScale, targetGrid);
       targetGrid.style.removeProperty("--member-leading");
       // 容許值為 0：內部表的最後一列本來就貼著品牌帶，多 1–2px 換到別的字型或縮放比例
-      // 就會整行換下去，被品牌帶切掉。日後會員或招募項目增加時，先收行距，仍放不下才逐步縮字。
+      // 就會整行換下去，被品牌帶切掉。日後會員或招募項目增加時，先收行距，仍放不下才用二分搜尋縮字。
       if(overflowPx(targetGrid) > 0){
         targetGrid.style.setProperty("--member-leading", "1.16");
-        while(overflowPx(targetGrid) > 0 && scale > 0.6) setScale(scale - 0.01, targetGrid);
+        if(overflowPx(targetGrid) > 0){
+          var maxInt = Math.floor(targetScale * 100);
+          fitScaleBinary(targetGrid, 50, maxInt, maxInt);
+        }
       }
       return;
     }
-    guard = 0; setScale(1, targetGrid);
-    while(overflowPx(targetGrid) > 2 && scale > 0.6 && guard < 26){ setScale(scale - 0.03, targetGrid); guard++; }
-    guard = 0;
-    while(overflowPx(targetGrid) < -2 && scale < 1.6 && guard < 80){ setScale(scale + 0.01, targetGrid); guard++; }
-    if(overflowPx(targetGrid) > 2 && scale > 0.61) setScale(scale - 0.01, targetGrid);
+    fitScaleBinary(targetGrid, 40, 160, 100);
   }
   function balanceSingle(){
     var blocks = Array.prototype.slice.call(grid.querySelectorAll(".g"));
@@ -605,6 +638,7 @@
     sheet.classList.remove("exporting"); clearPrintAll(); fit();
   });
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+  if(document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", fit);
 
   /* ══ 存成 JPG ══════════════════════════════════════════════════════════
      固定 16:9(跟底圖同比例),跟裝置、跟瀏覽器的列印面板都無關 —— iOS Safari 會
@@ -629,10 +663,17 @@
   }
 
   /* 一個文字節點 → 逐行的 {text, left, top, bottom}。
-     逐字量看起來很笨,但這是唯一能同時吃到自動換行與對齊的方法,
-     而這張表全部加起來也才一千多個字,量起來是毫秒等級。 */
-  function textLines(node){
-    var t = node.nodeValue, out = [], range = document.createRange(), cur = null;
+     沒有跨行且非前導空白時直接取整節點矩形，只在真的折行時才逐字量。 */
+  function textLines(node, range){
+    var t = node.nodeValue, out = [], cur = null;
+    range = range || document.createRange();
+    range.selectNodeContents(node);
+    var allRects = range.getClientRects();
+    if(!allRects.length) return out;
+    if(allRects.length === 1 && !/^\s/.test(t)){
+      var r0 = allRects[0];
+      return [{ text: t, left: r0.left, top: r0.top, bottom: r0.bottom }];
+    }
     for(var i = 0; i < t.length; i++){
       range.setStart(node, i); range.setEnd(node, i + 1);
       var rects = range.getClientRects();
@@ -685,6 +726,7 @@
 
     // ② 文字:逐個文字節點、逐行畫回原位
     var walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT, null, false);
+    var sharedRange = document.createRange();
     ctx.textBaseline = "bottom";
     var node;
     while((node = walker.nextNode())){
@@ -695,7 +737,7 @@
       if(ps.visibility === "hidden" || ps.display === "none") continue;
       ctx.font = ps.fontStyle + " " + ps.fontWeight + " " + ps.fontSize + " " + ps.fontFamily;
       ctx.fillStyle = ps.color;
-      var lines = textLines(node);
+      var lines = textLines(node, sharedRange);
       for(var L = 0; L < lines.length; L++){
         ctx.fillText(lines[L].text, lines[L].left, lines[L].bottom);
       }

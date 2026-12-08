@@ -55,7 +55,7 @@
   };
 
   /* ---------- state ---------- */
-  const clone = o => JSON.parse(JSON.stringify(o));
+  const clone = typeof structuredClone === "function" ? o => structuredClone(o) : o => JSON.parse(JSON.stringify(o));
   /* ---------- 資料來源:data/ 底下的分組檔 ----------
      真實來源是 data/_index.json(分會結構)與 data/<代號>.json(各組內容);
      根目錄的 data.js 只是給前台用的產出物,由 GitHub Action 合併產生,後台不讀也不寫。
@@ -1043,7 +1043,11 @@
       (isLeader() || isViewer() ? "" : `<button class="gadd-tile" id="gadd-tile" type="button">＋ 新增分組</button>`);
     glist.querySelectorAll(".gitem").forEach(el => {
       el.addEventListener("click", () => {
-        selected = el.dataset.gid; renderAll();
+        if(selected !== el.dataset.gid){
+          selected = el.dataset.gid;
+          glist.querySelectorAll(".gitem").forEach(x => x.classList.toggle("active", x === el));
+          renderMain();
+        }
         closeDrawerIfMobile();
       });
     });
@@ -1153,7 +1157,7 @@
 
   function memberCardHTML(m, i, total, linkOk, moveTargets){
     const photo = m.image
-      ? `<img class="mem-photo" src="${esc(imgSrc(m.image))}" alt="">`
+      ? `<img class="mem-photo" src="${esc(imgSrc(m.image))}" alt="" loading="lazy" decoding="async">`
       : `<div class="mem-photo-none">${ICON.cam}<span>無照片</span></div>`;
     return `
       <div class="mem-card" data-mid="${esc(m.id)}">
@@ -1203,7 +1207,7 @@
             <div class="field"><label>公司網站<span class="hint">（選填，請含 https://）</span></label><input data-f="website" value="${esc(m.website||"")}" placeholder="https://…"></div>
           <div class="field"><label>名片圖檔<span class="hint">（橫式即可，不裁切、自動縮圖）</span></label>
             <div class="cardimg-row">
-              ${m.card ? `<img class="cardimg-thumb" src="${esc(imgSrc(m.card))}" alt="">` : `<span class="cardimg-none">尚無名片</span>`}
+              ${m.card ? `<img class="cardimg-thumb" src="${esc(imgSrc(m.card))}" alt="" loading="lazy" decoding="async">` : `<span class="cardimg-none">尚無名片</span>`}
               <button class="btn btn-sm" data-act="cardbtn" type="button">更換名片</button>
               <button class="btn btn-sm btn-danger" data-act="rmcard" type="button" ${m.card?"":"disabled"}>移除</button>
               <input type="file" accept="image/*" data-act="cardfile" hidden>
@@ -1211,7 +1215,7 @@
           </div>
           <div class="field"><label>商品／服務照片<span class="hint">（至多 5 張，會顯示在成員內頁）</span></label>
             <div class="prod-row">
-              ${(m.products||[]).map((p,i)=>`<span class="prod-item"><img src="${esc(imgSrc(p))}" alt=""><button class="prod-del" data-act="rmprod" data-i="${i}" type="button" title="移除這張">×</button></span>`).join("")}
+              ${(m.products||[]).map((p,i)=>`<span class="prod-item"><img src="${esc(imgSrc(p))}" alt="" loading="lazy" decoding="async"><button class="prod-del" data-act="rmprod" data-i="${i}" type="button" title="移除這張">×</button></span>`).join("")}
               ${(m.products||[]).length < 5 ? `<button class="btn btn-sm" data-act="prodbtn" type="button">＋ 加商品照</button><input type="file" accept="image/*" multiple data-act="prodfile" hidden>` : ""}
             </div>
           </div>
@@ -4146,8 +4150,9 @@
        同一個範圍只讓一個分頁自動存草稿,見 startTabGuard()。 */
     lockDraftScope();
     startTabGuard();
-    /* 秒開:有上次的資料就先畫(編輯區暫時 inert),最新版回來再整份重畫 */
-    paintFromCache();
+    /* 秒開:有上次的資料就先畫(編輯區暫時 inert),最新版回來後只在資料真的不同時才整份重畫 */
+    const painted = paintFromCache();
+    const paintedKey = painted ? JSON.stringify({ data: DATA, pending: PENDING, selected, role: myRole(), updLink: updateLinkEnabled() }) : "";
     try{
       await loadData();
     }catch(e){
@@ -4159,7 +4164,12 @@
     if(syncing){ setSyncing(false); saveState.textContent = "就緒"; }
     tryLoadDraft();
     fixSelected();
-    renderAll(); validate();
+    const liveKey = painted ? JSON.stringify({ data: DATA, pending: PENDING, selected, role: myRole(), updLink: updateLinkEnabled() }) : "";
+    if(painted && paintedKey === liveKey){
+      applyRoleUI(); renderDash(); renderPending(); validate();
+    } else {
+      renderAll(); validate();
+    }
     renderMergeNotice();      // 舊草稿合併的說明(沒有就收起來)
     // 登入當下資料還沒抓回來,組長的組名查不到(會顯示「找不到此組」),載完要再寫一次
     showWho();
