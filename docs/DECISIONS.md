@@ -110,9 +110,9 @@
 - **決定（只改前端）**：每個檔一個 `/read` 平行讀；先用 localStorage 快取畫面，伺服器資料回來前畫面設 `inert` 不能編輯；登出清快取。桌機 3.5 秒 → 0.36 秒。
 - **刻意不做**：再快要改 Worker（`MIN_LOGIN_MS` 300ms 是防暴力破解的下限），不值得讓 Ivan 再部署一次。
 
-### 全站回應速度與載入優化
+### 全站回應速度與載入優化（#93）
 
-**狀態：✅ 已完成（2026-12-08）**
+**狀態：✅ 已完成（#93，2026-12-08）**
 - **根本原因**：體感遲鈍主要來自刻意等待與多餘重繪——搜尋 150ms 防抖、分組卡交錯進場動畫最長延到 780ms、來賓頁阻塞載入約 2MB Google Fonts、`groups.html` 線性迴圈試縮放規模、跨組切換與後台刷新重複重建整份 DOM、`m/` 與個人頁的名片／產品圖仍載原圖，以及首頁預先下載用不到的 `qrcode.js`。
 - **決定（不動 Worker、不動 `data/*.json`）**：
   - 前台名錄（`index.html`、`styles.css?v=8`、`app.js?v=11`）：全站腳本加 `defer`、`qrcode.js` 改點擊分享卡時按需載入、加入 `speculationrules` 預取站內連結、`touch-action:manipulation` 與卡片 `content-visibility:auto`；建立索引 Map 並快取首頁與分組 DOM（從快取秒開）、進場動畫縮至 80ms、搜尋改 IME 安全的 `requestAnimationFrame` 即時繪製；個人頁先墊 `-m.webp` 縮圖背景，名片改 `-l.webp`、產品圖改 `-m.webp`，閒置預載前後位夥伴縮圖， hover/觸控意圖預載目標圖；更新瀏覽數改就地更新快取節點避免破壞快取。
@@ -181,8 +181,8 @@
 
 ## 七、產業小組表
 
-**狀態：✅ 已上線（#59 2026-10-04、#61 2026-10-29、#67／#74 2026-12-01、2026-12-08 修復 groups-browser 測試）。**
+**狀態：✅ 已上線（#59 2026-10-04、#61 2026-10-29、#67／#74 2026-12-01；#93 2026-12-08 修復 groups-browser 測試）。**
 
 - 自動渲染成 JPG（#59），因為外部的 LINE bot（Apps Script）沒有瀏覽器，需要現成圖片；名錄版本沒變就跳過，避免多餘提交。
 - 字體放大（#61）、溢出時先套縮放再量、容許值歸零（#67），溢出就不發布（#74）。
-- 二分搜尋縮放與單張排版修正（2026-12-08）：`fitGrid()` 改為二分搜尋 `fitScaleBinary`（對外版下限降至 0.40、內部版 0.50），把對外列印版 `+4.6px` 溢出修正為 `-3.7px`（`scale 0.60`）；`.sheet.single` 調整 `line-height: 1.48` 與級距（`.n` 24px、`.details` 20px、`.g-h` 23px）避免 Noto Sans CJK 漢字上下裁切重疊；`tools/render-single-overview.mjs` 改從 `data/_public-profiles.json` 動態計算預期無資料人數與動態標題文字。
+- 二分搜尋縮放與單張排版修正（#93，2026-12-08）：`fitGrid()` 改為二分搜尋 `fitScaleBinary`（對外版下限降至 0.40、內部版 0.50），把對外列印版 `+4.6px` 溢出修正為 `-3.7px`（`scale 0.60`）；`.sheet.single` 調整 `line-height: 1.48` 與級距（`.n` 24px、`.details` 20px、`.g-h` 23px）避免 Noto Sans CJK 漢字上下裁切重疊；`tools/render-single-overview.mjs` 改從 `data/_public-profiles.json` 動態計算預期無資料人數與動態標題文字。
