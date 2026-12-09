@@ -293,10 +293,19 @@ try {
     page.on("pageerror", e => errors.push(e.message));
     await page.addInitScript(() => {
       window.__copied = [];
+      window.__downloads = [];
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: { writeText: t => { window.__copied.push(String(t)); return Promise.resolve(); } },
       });
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function(){
+        if(this.download){
+          window.__downloads.push({ download: this.download, href: this.href });
+          return;
+        }
+        return origClick.apply(this, arguments);
+      };
     });
 
     // 1. 首頁按鈕與重抽卡包 + 對接標籤數量 + 分會 Facebook 入口
@@ -319,7 +328,7 @@ try {
     ok((await page.locator(".search-sec-target .match-reason mark").first().textContent()) === "餐飲", "卡片標註命中欄位並高亮關鍵字");
     ok(await page.locator(".search-nudge").isVisible(), "搜尋結果底部附來賓參訪引導");
 
-    // 3. 總圖點成員直接開啟個人頁並測試「請幫我引薦」複製鈕
+    // 3. 總圖點成員直接開啟個人頁並測試「請幫我引薦」複製鈕與「下載照片」JPG 檔名
     const firstMember = BASE_GROUPS[0].members[0];
     await page.goto(base + "/groups.html");
     await page.waitForFunction(() => document.querySelector("#public-status")?.dataset.state === "ready");
@@ -329,6 +338,13 @@ try {
     await page.waitForFunction(() => /已複製引薦訊息/.test(document.getElementById("share-intro")?.textContent || ""));
     const copiedList = await page.evaluate(() => window.__copied);
     ok(copiedList.some(t => t.includes(firstMember.name) && t.includes(`m/${firstMember.id}.html`)), "「請幫我引薦」複製含姓名與個人頁連結的文案");
+    if(firstMember.image){
+      await page.click("#share-photo");
+      await page.waitForFunction(() => window.__downloads && window.__downloads.length > 0);
+      const dls = await page.evaluate(() => window.__downloads);
+      ok(dls[0].download.startsWith(firstMember.name + "_") && dls[0].download.endsWith(".jpg") && dls[0].href.startsWith("blob:"),
+         "「下載照片」輸出 blob 原圖且檔名為「姓名_專業別.jpg」：" + dls[0].download);
+    }
 
     // 4. 來賓參訪頁帶著 ?m= 送出時，referrer 附上想認識對象
     await page.goto(base + "/visitor.html?m=" + encodeURIComponent(firstMember.id));

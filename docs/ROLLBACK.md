@@ -1,5 +1,11 @@
 # 回滾紀錄
 
+## 2026-12-09 新增夥伴高畫質 JPG 照片下載（檔名「姓名_專業別.jpg」）前
+
+**回滾點：`0e2fe4268e6fb9c87a9b52a22b8b91d9b1d29dae`**（改動前的 main）。這時前台個人頁、聚光燈產生器、後台夥伴卡與 `m/` 靜態頁尚無一鍵下載原圖並自動命名為「`姓名_專業別.jpg`」的按鈕（對網頁上的縮圖按右鍵另存會存成內部 id 的 `.webp`）。
+
+本次維持網頁瀏覽使用輕量 WebP 縮圖（不犧牲載入速度），僅於前端（`sharecard.js`、`app.js`、`styles.css`、`index.html`、`spotlight.html`、`spotlight.js`、`admin-logic.js`、`admin.js`、`admin.html`）與靜態頁產生器（`tools/build-member-pages.mjs` 及重建的 `m/`）新增原圖 JPG 下載入口，**不動 `data/*.json`、不動 Cloudflare Worker**。要撤回就在 GitHub 該 PR 頁面按「Revert」；不要直接把 `main` 重設回這個 SHA。
+
 ## 2026-12-09 新增分會 Facebook 粉絲專頁連結與結構化資料 sameAs 前
 
 **回滾點：`32447da1042c43628b567121216e97b26aeb03a9`**（改動前的 main）。這時 `site-config.js` 尚未設定 `FACEBOOK_URL`，首頁、來賓頁、聚光燈、後台工具列與 `m/` 靜態頁尚未加上分會 Facebook 粉絲專頁入口，且 `Organization` 結構化資料尚未掛上 `sameAs`。
@@ -109,5 +115,6 @@ git push
 | #94 第一批小修：路由容錯、版本號統一、分會別名補齊與 #93 文件結案（回滾點 67e564e） | `76b145eb419059b128f29e9487c6cf40463d2245` |
 | #95 第二批改版：商務對接搜尋雷達、小組總圖點人看頁、一鍵引薦、來賓脈絡帶入與隨時重抽卡包（回滾點 f30c95c） | `490c992cf407d15c82feb5fad574378ef39f3baf` |
 | #96 補升 styles.css?v=9 快取版本號並補齊 #95 回滾紀錄（回滾點 3a0b791） | `32447da1042c43628b567121216e97b26aeb03a9` |
+| #97 新增分會 Facebook 粉絲專頁連結與結構化資料（回滾點 32447da） | `0b059a139efbf27beee990ad2f4a33ca91d225d7` |
 
 #62 的廣告也可以不用 revert：把 `site-config.js` 的 `POPUP_AD` 關掉即可停用。

@@ -116,6 +116,8 @@ test("內部連結:同組夥伴、小組頁、一覽頁互相連得到", () => {
   assert.ok(lineHref, "成員靜態頁要有 LINE 轉傳／請人引薦連結");
   const lineText = decodeURIComponent(lineHref[1]);
   assert.ok(lineText.includes("王小明") && lineText.includes("m/z_m1.html"), "LINE 轉傳文案需帶入成員姓名與個人頁網址");
+  assert.match(p1, /<a class="btn" href="\.\.\/images\/z_m1\.jpg" download="王小明_水電 工程\.jpg">下載照片<\/a>/, "成員靜態頁照片下載檔名為姓名_專業別.jpg");
+  assert.doesNotMatch(p2, /download="/, "內嵌 data: 圖片不輸出壞掉的下載連結");
 });
 
 test("關於段落用完整句子寫出公司、專業、服務、適合對象", () => {

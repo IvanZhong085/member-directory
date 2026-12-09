@@ -81,6 +81,11 @@
     }
     mini.innerHTML = `${ph}<div><div class="sp-mini-name">${esc(m.name)}</div><div class="sp-mini-title">${esc(m.title)}</div></div>
       <a class="sp-mini-link" href="./#/member/${encodeURIComponent(m.id)}" target="_blank" rel="noopener">內頁 ↗</a>`;
+    const dlPhoto = $("sp-dl-photo");
+    if(dlPhoto){
+      dlPhoto.disabled = !m.image;
+      dlPhoto.title = m.image ? "下載 " + ShareTools.photoFilename(m, "jpg") : "此夥伴尚無照片";
+    }
     textEl.value = ShareTools.postText(m, style);
     drawCard();
     if(live) live.textContent = "已選擇 " + m.name;
@@ -163,7 +168,7 @@
       drawCard();
     });
   });
-  $("sp-copy").addEventListener("click", e => copyText(textEl.value, e.currentTarget));
+    $("sp-copy").addEventListener("click", e => copyText(textEl.value, e.currentTarget));
   $("sp-copy-ai").addEventListener("click", e => copyText(ShareTools.aiPrompt(cur), e.currentTarget));
   $("sp-download").addEventListener("click", async () => {
     const key = cur.id + "|" + fmt;
@@ -175,6 +180,16 @@
     const c = await ShareTools.renderCard(cur, fmt);   // 用原始尺寸重繪,確保輸出不是縮圖
     ShareTools.downloadCanvas(c, filename);
   });
+  const dlPhotoBtn = $("sp-dl-photo");
+  if(dlPhotoBtn){
+    dlPhotoBtn.addEventListener("click", async () => {
+      if(!cur || !cur.image) return;
+      const orig = dlPhotoBtn.dataset.orig || (dlPhotoBtn.dataset.orig = dlPhotoBtn.textContent);
+      await ShareTools.downloadPhoto(cur);
+      dlPhotoBtn.textContent = "已下載 ✓";
+      setTimeout(() => { dlPhotoBtn.textContent = orig; }, 1400);
+    });
+  }
 
   /* ---------- 啟動(支援 ?m=<id> 直接帶入) ---------- */
   const spFb = $("sp-fb");

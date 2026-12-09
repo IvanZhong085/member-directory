@@ -207,6 +207,7 @@
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
     ticket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>',
     facebook: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22 12.06C22 6.504 17.523 2 12 2S2 6.504 2 12.06c0 5.022 3.657 9.184 8.438 9.94v-7.03H7.898v-2.91h2.54V9.845c0-2.522 1.493-3.915 3.777-3.915 1.094 0 2.238.196 2.238.196v2.476h-1.26c-1.243 0-1.63.776-1.63 1.572v1.886h2.773l-.443 2.91h-2.33V22C18.343 21.244 22 17.082 22 12.06Z"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>',
   };
 
   /* 資料最後更新時間：存的是 ISO 字串，前台只顯示到「年/月/日」 */
@@ -565,8 +566,9 @@
     const previewBg = m.image && !/^data:/.test(m.image)
       ? ` style="background-image:url('${esc(thumbSrc(m.image, "m"))}');background-size:cover;background-position:center"`
       : "";
+    const dlHint = typeof ShareTools !== "undefined" && ShareTools.photoFilename ? ShareTools.photoFilename(m, "jpg") : (m.name || "member") + ".jpg";
     const photo = m.image
-      ? `<div class="detail-photo-wrap"${previewBg}>${thumbImg(m.image, "l", `class="detail-photo" alt="${esc(m.name)} 的照片" fetchpriority="high" decoding="async"`)}</div>`
+      ? `<div class="detail-photo-wrap"${previewBg}>${thumbImg(m.image, "l", `class="detail-photo" alt="${esc(m.name)} 的照片" fetchpriority="high" decoding="async"`)}<button class="detail-photo-dl" id="detail-photo-dl" type="button" title="下載高畫質 JPG（${esc(dlHint)}）" aria-label="下載 ${esc(m.name)} 的照片">${I.download}<span>下載 JPG</span></button></div>`
       : `<div class="detail-photo-wrap"><div class="detail-photo-none">${I.camera}<span>照片待補</span></div></div>`;
 
     /* 「我有…／我要…／所屬公司／主要營業項目」有資料才出卡:一排虛線「待補充」對訪客
@@ -673,6 +675,7 @@
             <button class="share-btn" id="share-native" type="button" hidden>${I.share} 分享…</button>
             <button class="share-btn" id="share-copy" type="button">${I.link} 複製連結</button>
             <button class="share-btn share-btn-intro" id="share-intro" type="button">${I.hand} 請幫我引薦</button>
+            ${m.image ? `<button class="share-btn" id="share-photo" type="button">${I.download} 下載照片</button>` : ""}
             <button class="share-btn" id="share-qr-btn" type="button" aria-expanded="false" aria-controls="share-qr-panel">${I.qr} QR code</button>
             <button class="share-btn" id="share-vcard" type="button">${I.contact} 存入通訊錄</button>
             <a class="share-btn" href="spotlight.html?m=${encodeURIComponent(m.id)}">${I.spark} 貼文／分享卡</a>
@@ -709,11 +712,16 @@
     });
   }
 
-  /* ---------- 分享列(成員內頁):複製連結、請人引薦、QR、vCard、原生分享 ---------- */
+  /* ---------- 分享列(成員內頁):複製連結、請人引薦、下載照片、QR、vCard、原生分享 ---------- */
   function wireShareBar(m){
     const bar = document.getElementById("share-bar");
+    const heroPhotoDl = document.getElementById("detail-photo-dl");
     if(!bar) return;
-    if(typeof ShareTools === "undefined"){ bar.hidden = true; return; }   // 分享模組沒載入就整列隱藏
+    if(typeof ShareTools === "undefined"){
+      bar.hidden = true;
+      if(heroPhotoDl) heroPhotoDl.hidden = true;
+      return;
+    }   // 分享模組沒載入就整列隱藏
     const url = ShareTools.shareUrl(m);
 
     function flash(btn, ok, okMsg){
@@ -754,6 +762,14 @@
         (m.title ? "｜" + m.title : "") + (m.company ? "（" + m.company + "）" : "") +
         "」，對他的專業很有興趣，方便幫我引薦認識或安排 1-to-1 交流嗎？\n" + url;
       flash(introBtn, await copyTextToClipboard(introText), "已複製引薦訊息 ✓");
+    });
+
+    [document.getElementById("share-photo"), heroPhotoDl].forEach(photoBtn => {
+      if(!photoBtn) return;
+      photoBtn.addEventListener("click", async () => {
+        await ShareTools.downloadPhoto(m);
+        flash(photoBtn, true, "已下載 ✓");
+      });
     });
 
     const qrBtn = document.getElementById("share-qr-btn");

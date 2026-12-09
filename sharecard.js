@@ -374,6 +374,60 @@ window.ShareTools = (function(){
     }, "image/png");
   }
 
+  /* 夥伴照片下載檔名:「姓名_專業別.jpg」(去掉作業系統不允許的檔名字元與換行) */
+  function cleanFilePart(s){
+    return String(s || "")
+      .replace(/\u000B/g, " ")
+      .replace(/[\u0000-\u001F\u007F\\/:*?"<>|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function photoFilename(m, ext){
+    const name = cleanFilePart(m && m.name) || "member";
+    const title = cleanFilePart(m && m.title);
+    return (title ? name + "_" + title : name) + "." + (ext || "jpg");
+  }
+  async function downloadPhoto(m){
+    if(!m || !m.image) return false;
+    const src = imgSrc(m.image);
+    const filename = photoFilename(m, "jpg");
+    try{
+      const res = await fetch(src);
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      let outBlob = blob;
+      /* 原圖本來就是 JPG 時直接原檔下載、零重壓縮失真;若為 PNG/WebP 則鋪白底轉成真 JPG */
+      if(blob.type && blob.type !== "image/jpeg"){
+        const img = await loadImage(src);
+        if(img){
+          const cv = document.createElement("canvas");
+          cv.width = img.naturalWidth || img.width;
+          cv.height = img.naturalHeight || img.height;
+          const cx = cv.getContext("2d");
+          cx.fillStyle = "#ffffff";
+          cx.fillRect(0, 0, cv.width, cv.height);
+          cx.drawImage(img, 0, 0);
+          outBlob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.95)) || blob;
+        }
+      }
+      const objUrl = URL.createObjectURL(outBlob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+      return true;
+    }catch(_){
+      const a = document.createElement("a");
+      a.href = src;
+      a.download = filename;
+      a.target = "_blank";
+      a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+      return false;
+    }
+  }
+
   /* ---------- 貼文文案(模板產生;要更潤飾可用 aiPrompt 丟給 AI) ---------- */
   function bullets(arr, max){ return lines(arr).slice(0, max || 99).map(s => "・" + s).join("\n"); }
 
@@ -444,6 +498,7 @@ window.ShareTools = (function(){
   return {
     SITE_BASE, shareUrl, hashUrl, displayUrl,
     makeQRCanvas, buildVCard, downloadVCard,
-    renderCard, downloadCanvas, postText, aiPrompt, preloadImage,
+    renderCard, downloadCanvas, photoFilename, downloadPhoto,
+    postText, aiPrompt, preloadImage,
   };
 })();

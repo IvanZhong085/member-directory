@@ -304,6 +304,12 @@ function memberPage(m, g, isLeader, ctx){
 
   const introMsg = `嗨！我在 ${ORG} 會員名錄看到「${name}${profession ? "｜" + profession : ""}${company ? "（" + company + "）" : ""}」，對他的專業很有興趣，方便幫我引薦認識或安排 1-to-1 交流嗎？\n${url}`;
   const lineShareUrl = "https://line.me/R/share?text=" + encodeURIComponent(introMsg);
+  const safePart = s => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const rawExt = (/\.(png|webp)$/i.exec(clean(m.image))?.[1] || "jpg").toLowerCase();
+  const photoDlName = ([safePart(name) || "member", safePart(profession)].filter(Boolean).join("_")) + "." + rawExt;
+  const photoDlBtn = isRemoteImage(m.image)
+    ? `\n<a class="btn" href="../images/${encodeURIComponent(m.image)}" download="${esc(photoDlName)}">下載照片</a>`
+    : "";
 
   return `${head({ title, desc, url, image: img, imageAlt: photoAlt, ogType: "profile", icon: "../favicon.svg", extra: ld })}
 <body>
@@ -333,7 +339,7 @@ ${card}
 ${productBlock}
 <div class="cta">
 <a class="btn primary" href="${esc(appLink)}">在名錄中查看・分享／QR／存通訊錄</a>
-<a class="btn line" href="${esc(lineShareUrl)}" target="_blank" rel="noopener">LINE 轉傳／請人引薦</a>
+<a class="btn line" href="${esc(lineShareUrl)}" target="_blank" rel="noopener">LINE 轉傳／請人引薦</a>${photoDlBtn}
 <a class="btn" href="../visitor.html?m=${encodeURIComponent(m.id)}">想認識${esc(name)}？報名參訪</a>
 </div>
 ${modified ? `<p class="updated">資料更新：<time datetime="${modified}">${modified}</time></p>` : ""}
