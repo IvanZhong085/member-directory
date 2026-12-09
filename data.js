@@ -117,8 +117,8 @@ const GROUPS = [
         "business_items": "",
         "website": "",
         "id": "g3_m4",
-        "dataIssue": true,
-        "updatedAt": "",
+        "dataIssue": false,
+        "updatedAt": "2026-12-09T05:02:57.074Z",
         "companyPosition": "義昌食品總經理，欣饌食品負責人"
       },
       {
@@ -147,8 +147,8 @@ const GROUPS = [
         "business_items": "",
         "website": "",
         "id": "g3_m5",
-        "dataIssue": true,
-        "updatedAt": "2026-07-27T22:19:50.061Z",
+        "dataIssue": false,
+        "updatedAt": "2026-12-09T05:02:58.256Z",
         "companyPosition": "端菜的"
       },
       {
@@ -3048,9 +3048,9 @@ const GROUPS = [
         "company": "築鏈科技股份有限公司",
         "business_items": "",
         "website": "https://www.gocochain.com/zh",
-        "dataIssue": true,
+        "dataIssue": false,
         "claimedFrom": "p_mxfil0mf9zz0",
-        "updatedAt": "2026-12-09T05:02:06.689Z"
+        "updatedAt": "2026-12-09T05:02:46.447Z"
       }
     ],
     "id": "g1",
