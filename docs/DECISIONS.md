@@ -190,3 +190,16 @@
 - 自動渲染成 JPG（#59），因為外部的 LINE bot（Apps Script）沒有瀏覽器，需要現成圖片；名錄版本沒變就跳過，避免多餘提交。
 - 字體放大（#61）、溢出時先套縮放再量、容許值歸零（#67），溢出就不發布（#74）。
 - 二分搜尋縮放與單張排版修正（#93，2026-12-08）：`fitGrid()` 改為二分搜尋 `fitScaleBinary`（對外版下限降至 0.40、內部版 0.50），把對外列印版 `+4.6px` 溢出修正為 `-3.7px`（`scale 0.60`）；`.sheet.single` 調整 `line-height: 1.48` 與級距（`.n` 24px、`.details` 20px、`.g-h` 23px）避免 Noto Sans CJK 漢字上下裁切重疊；`tools/render-single-overview.mjs` 改從 `data/_public-profiles.json` 動態計算預期無資料人數與動態標題文字。
+
+---
+
+## 八、商務對接與外分會／來賓轉化（第二批改版）
+
+**狀態：✅ 已上線（2026-12-09）**
+- **問題**：網站已有 93 位夥伴完整資料（`targets` 92/93、`services` 91/93），但訪客與外分會難以直接看出商務合作機會：搜尋把「做該行業」與「正在找該類合作對象／客戶」混在一起且不顯示命中依據；`groups.html` 總圖成員列不能點；個人頁缺少跨分會一鍵引薦文案；`visitor.html` 顯示了 `?m=`/`?g=`/`?q=` 卻沒有實際寫進報名表單。
+- **決定（純前端＋產生器，不動 `data/*.json` 與 Worker、維持開卡包 `always`）**：
+  - **搜尋分層「商務對接雷達」**（`index.html`、`app.js?v=14`、`styles.css?v=9`）：將索引拆為 `_directFields`（服務／我有／營業項目／公司／口號／專業／姓名／組別）與 `_targetFields`（適合引薦對象／我要），搜尋頁依「提供相關專業／服務」「正在找相關客戶／合作對象」「招募中席次」三層顯示，每張卡自動亮顯第一條命中片段；首頁新增動態計數對接標籤、明確「我是來賓・報名參訪」入口與「再抽一包從缺專業」按鈕（`popup-ad.js?v=8` 匯出 `window.openPopupAd`，只在手動點擊時開啟，不影響自動關閉／零 DOM 不變式）。
+  - **總圖無侵入式點擊**（`groups-view.js?v=3`、`groups.html`）：僅於成員列／招募席位／組標頭加上 `data-mid`/`data-gid`/`data-seat` 屬性，hover 與游標規則限定在 `@media screen` 的 `.sheet:not(.exporting)`，搭配 `#grid` 單一委派點擊監聽，維持 JPG 匯出、列印與溢出量測零變化。
+  - **跨分會一鍵引薦＋來賓脈絡回傳**（`app.js?v=14`、`tools/build-member-pages.mjs`、`visitor.html`）：站內個人頁提供 `#share-intro` 複製引薦訊息、`m/` 靜態頁提供純連結 `LINE 轉傳／請人引薦`（零額外 JS）；`visitor.html` 不增加新表單欄位、不需重部署 Worker，將 `?m=`/`?g=`/`?q=` 脈絡自動併入既有的 `referrer`（引薦／備註）欄位送出，同時保留純手工填入的引薦人名字來決定成功頁步驟三文案。
+- **刻意不做**：不強制把開卡包改回 `daily`（保留 Ivan 重視的開箱吸引力）；不為來賓頁新增 Worker 欄位以維持零後端部署摩擦；不在 `groups-view.js` 裡把文字包成 `<a>`（避免影響總圖文字排版與列印底線）。
+

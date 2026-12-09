@@ -64,12 +64,26 @@
       g.members.forEach((m, i) => {
         m._group = g;
         m._idx = i;
-        // precomputed search haystack: name, title, number, group, services, targets, tagline
-        // 公司、營業項目、我有/我要也放進來:成員頁有顯示的欄位,搜尋卻找不到會讓人以為沒這個人
-        m._haystack = [m.name, m.title, m.number, g.code, g.name,
-          (m.services||[]).join(" "), (m.targets||[]).join(" "), (m.tagline||[]).join(" "),
-          m.company, m.companyPosition, m.business_items, (m.have||[]).join(" "), (m.want||[]).join(" ")
-        ].join(" ").toLowerCase();
+        const directFields = [
+          ["服務項目", joinLines(m.services).replace(/\s*\n+\s*/g, "、")],
+          ["我有", joinLines(m.have).replace(/\s*\n+\s*/g, "、")],
+          ["營業項目", String(m.business_items || "").replace(/\s*\n+\s*/g, "、")],
+          ["公司", [m.company, m.companyPosition].filter(Boolean).join("・")],
+          ["口號", joinLines(m.tagline).replace(/\s*\n+\s*/g, " ")],
+          ["專業別", String(m.title || "")],
+          ["姓名", String(m.name || "")],
+          ["分組", [g.code, g.name].filter(Boolean).join(" ")],
+          ["編號", String(m.number || "")],
+        ].map(([label, text]) => ({ label, text: String(text || "").trim() })).filter(f => f.text);
+        const targetFields = [
+          ["適合引薦", joinLines(m.targets).replace(/\s*\n+\s*/g, "、")],
+          ["我要", joinLines(m.want).replace(/\s*\n+\s*/g, "、")],
+        ].map(([label, text]) => ({ label, text: String(text || "").trim() })).filter(f => f.text);
+        m._directFields = directFields;
+        m._targetFields = targetFields;
+        m._directLow = directFields.map(f => f.text).join(" ").toLowerCase();
+        m._targetLow = targetFields.map(f => f.text).join(" ").toLowerCase();
+        m._haystack = (m._directLow + " " + m._targetLow).trim();
         memberById.set(m.id, m);
         memberIndex.push(m);
       });
@@ -84,6 +98,29 @@
     return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   }
   function joinLines(arr){ return (arr||[]).join("\n").replace(/\u000B/g, "\n"); }
+  function highlightQuery(text, query){
+    const s = String(text || "");
+    const low = s.toLowerCase();
+    const pos = query ? low.indexOf(query) : -1;
+    if(pos < 0) return esc(s.length > 44 ? s.slice(0, 44) + "…" : s);
+    let start = Math.max(0, pos - 14);
+    let end = Math.min(s.length, pos + query.length + 30);
+    const clip = (start > 0 ? "…" : "") + s.slice(start, end) + (end < s.length ? "…" : "");
+    const clipLow = clip.toLowerCase();
+    let out = "", idx = 0;
+    while(idx < clip.length){
+      const hit = clipLow.indexOf(query, idx);
+      if(hit < 0){ out += esc(clip.slice(idx)); break; }
+      out += esc(clip.slice(idx, hit)) + "<mark>" + esc(clip.slice(hit, hit + query.length)) + "</mark>";
+      idx = hit + query.length;
+    }
+    return out;
+  }
+  function matchReasonHTML(fields, query, isTarget){
+    const hit = (fields || []).find(f => f.text.toLowerCase().includes(query));
+    if(!hit) return "";
+    return `<div class="match-reason${isTarget ? " match-reason-target" : ""}"><span class="match-tag">${esc(hit.label)}</span>${highlightQuery(hit.text, query)}</div>`;
+  }
   function safeDecode(s){ try { return decodeURIComponent(s); } catch(_){ return s; } }
   function isSearchHash(h){ return (h||"").startsWith("#/search/"); }
   function normalizeHash(h){
@@ -224,7 +261,7 @@
     return qrPromise;
   }
 
-  function memberCardHTML(m, i, showGroup, noAnim){
+  function memberCardHTML(m, i, showGroup, noAnim, matchHtml){
     const sub = showGroup ? `${esc(m.title)} · ${esc(m._group.code)} ${esc(m._group.name)}` : esc(m.title);
     /* 組長標示:卡片看得到「組長」兩個字,aria-label 就得一起唸,語音控制的人才對得上(WCAG 2.5.3) */
     const isLeader = leaderOf(m._group) === m;
@@ -235,6 +272,7 @@
         <div class="member-info">
           <div class="member-name">${esc(m.name)}${isLeader ? `<span class="leader-tag">${I.crown}組長</span>` : ""}</div>
           <div class="member-title">${sub}</div>
+          ${matchHtml || ""}
         </div>
       </a>`;
   }
@@ -353,6 +391,13 @@
       updateSiteViewsUI();
       return;
     }
+    const canDrawPack = typeof SITE !== "undefined" && SITE.POPUP_AD && SITE.POPUP_AD.enabled && SITE.POPUP_AD.mode === "draw";
+    const radarKeywords = ["餐飲", "團購", "企業", "工廠", "食品", "行銷", "裝潢"];
+    const radarItems = radarKeywords.map(kw => {
+      const k = kw.toLowerCase();
+      const cnt = memberIndex.filter(m => m._haystack.includes(k)).length + seatIndex.filter(s => s.key.includes(k)).length;
+      return { kw, cnt };
+    }).filter(x => x.cnt > 0);
     let html = `
       <section class="hero">
         <svg class="hero-deco" viewBox="0 0 300 300" fill="none" aria-hidden="true">
@@ -386,11 +431,20 @@
             ${I.chevR}
           </a>
         </div>
+        <div class="hero-sub-actions anim" style="--i:3">
+          <a class="hero-pill hero-pill-visitor" href="visitor.html">${I.ticket} 我是來賓・報名參訪</a>
+          ${canDrawPack ? `<button class="hero-pill hero-pill-pack" type="button" data-act="open-pack">${I.spark} 再抽一包從缺專業</button>` : ""}
+        </div>
         <div class="hero-stats anim" style="--i:4">
           <div class="stat"><div class="stat-num">${GROUPS.length}</div><div class="stat-label">專業分組</div></div>
           <div class="stat"><div class="stat-num">${TOTAL_MEMBERS}</div><div class="stat-label">位成員</div></div>
           ${siteViews === "failed" ? "" : `<div class="stat" id="stat-views"><div class="stat-num">${typeof siteViews === "number" ? fmtNum(siteViews) : "…"}</div><div class="stat-label">累計瀏覽</div></div>`}
         </div>
+        ${radarItems.length ? `
+        <section class="match-radar anim" style="--i:4" aria-label="熱門商務對接關鍵字">
+          <div class="radar-label">${I.target}<span>想找合作夥伴或潛在客戶？點一下看誰能對接：</span></div>
+          <div class="radar-chips">${radarItems.map(r => `<a class="radar-chip" href="#/search/${encodeURIComponent(r.kw)}">${esc(r.kw)}<span class="radar-n">${r.cnt}</span></a>`).join("")}</div>
+        </section>` : ""}
       </section>
       <div class="section-head">
         <h2 class="section-title"><span class="dot" aria-hidden="true"></span>專業分組</h2>
@@ -615,6 +669,7 @@
           <div class="share-actions">
             <button class="share-btn" id="share-native" type="button" hidden>${I.share} 分享…</button>
             <button class="share-btn" id="share-copy" type="button">${I.link} 複製連結</button>
+            <button class="share-btn share-btn-intro" id="share-intro" type="button">${I.hand} 請幫我引薦</button>
             <button class="share-btn" id="share-qr-btn" type="button" aria-expanded="false" aria-controls="share-qr-panel">${I.qr} QR code</button>
             <button class="share-btn" id="share-vcard" type="button">${I.contact} 存入通訊錄</button>
             <a class="share-btn" href="spotlight.html?m=${encodeURIComponent(m.id)}">${I.spark} 貼文／分享卡</a>
@@ -651,17 +706,29 @@
     });
   }
 
-  /* ---------- 分享列(成員內頁):複製連結、QR、vCard、原生分享 ---------- */
+  /* ---------- 分享列(成員內頁):複製連結、請人引薦、QR、vCard、原生分享 ---------- */
   function wireShareBar(m){
     const bar = document.getElementById("share-bar");
     if(!bar) return;
     if(typeof ShareTools === "undefined"){ bar.hidden = true; return; }   // 分享模組沒載入就整列隱藏
     const url = ShareTools.shareUrl(m);
 
-    function flash(btn, ok){
+    function flash(btn, ok, okMsg){
       const orig = btn.dataset.orig || (btn.dataset.orig = btn.innerHTML);
-      btn.innerHTML = ok ? "已複製 ✓" : "複製失敗";
+      btn.innerHTML = ok ? (okMsg || "已複製 ✓") : "複製失敗";
       setTimeout(() => { btn.innerHTML = orig; }, 1400);
+    }
+
+    async function copyTextToClipboard(text){
+      try{ await navigator.clipboard.writeText(text); return true; }
+      catch(_){
+        const ta = document.createElement("textarea");
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        let ok = false;
+        try{ ok = document.execCommand("copy"); }catch(e){ ok = false; }
+        ta.remove();
+        return ok;
+      }
     }
 
     const nativeBtn = document.getElementById("share-native");
@@ -675,15 +742,15 @@
 
     const copyBtn = document.getElementById("share-copy");
     if(copyBtn) copyBtn.addEventListener("click", async () => {
-      let ok = true;
-      try{ await navigator.clipboard.writeText(url); }
-      catch(_){
-        const ta = document.createElement("textarea");
-        ta.value = url; document.body.appendChild(ta); ta.select();
-        try{ ok = document.execCommand("copy"); }catch(e){ ok = false; }
-        ta.remove();
-      }
-      flash(copyBtn, ok);
+      flash(copyBtn, await copyTextToClipboard(url));
+    });
+
+    const introBtn = document.getElementById("share-intro");
+    if(introBtn) introBtn.addEventListener("click", async () => {
+      const introText = "嗨！我在 " + SITE.ORG_NAME + " 會員名錄看到「" + m.name +
+        (m.title ? "｜" + m.title : "") + (m.company ? "（" + m.company + "）" : "") +
+        "」，對他的專業很有興趣，方便幫我引薦認識或安排 1-to-1 交流嗎？\n" + url;
+      flash(introBtn, await copyTextToClipboard(introText), "已複製引薦訊息 ✓");
     });
 
     const qrBtn = document.getElementById("share-qr-btn");
@@ -720,20 +787,23 @@
 
   function renderSearch(q){
     const query = q.trim().toLowerCase();
-    const results = memberIndex.filter(m => m._haystack.includes(query));
+    const direct = memberIndex.filter(m => m._directLow.includes(query));
+    const target = memberIndex.filter(m => !m._directLow.includes(query) && m._targetLow.includes(query));
     // 席次名稱很短,單一個字(像「師」)會掃到一大片席次,滿兩個字才拿去比對
     const seats = query.length >= 2 ? seatIndex.filter(s => s.key.includes(query)) : [];
-    const countText = seats.length
-      ? `成員 ${results.length} 筆、招募席次 ${seats.length} 筆`
-      : `成員 ${results.length} 筆`;
+    const countParts = [];
+    if(direct.length) countParts.push(`相關專業／服務 ${direct.length} 位`);
+    if(target.length) countParts.push(`正在找這類客戶／合作 ${target.length} 位`);
+    if(seats.length) countParts.push(`招募席次 ${seats.length} 筆`);
+    const countText = countParts.join(" · ") || "成員 0 筆";
     if(liveRegion) liveRegion.textContent = `搜尋「${q}」，${countText}`;
     const qParam = encodeURIComponent(q.trim());
     let html = `
       <div class="result-head">
-        <h1 class="result-title">「<span class="q">${esc(q)}</span>」的搜尋結果</h1>
+        <h1 class="result-title">「<span class="q">${esc(q)}</span>」的商務對接結果</h1>
         <div class="result-sub">${countText}</div>
       </div>`;
-    if(results.length === 0 && seats.length === 0){
+    if(direct.length === 0 && target.length === 0 && seats.length === 0){
       // 找不到人也別讓來賓卡在這頁:給他三條路——看席次、直接報名參訪(帶著關鍵字)、回首頁
       html += `
         <div class="empty-state">
@@ -747,15 +817,32 @@
           </div>
         </div>`;
     } else {
-      if(results.length){
-        html += `<div class="grid-members">`;
-        results.forEach((m, i) => { html += memberCardHTML(m, i, true, true); });
-        html += `</div>`;
+      if(direct.length){
+        html += `
+          <section class="search-sec">
+            <div class="search-sec-head">
+              <h2>${I.briefcase} 提供相關專業／服務的夥伴 <span class="section-count">${direct.length} 位</span></h2>
+              <p class="search-sec-sub">可直接聯繫合作、詢價或跨分會 1-to-1 對接</p>
+            </div>
+            <div class="grid-members">`;
+        direct.forEach((m, i) => { html += memberCardHTML(m, i, true, true, matchReasonHTML(m._directFields, query, false)); });
+        html += `</div></section>`;
+      }
+      if(target.length){
+        html += `
+          <section class="search-sec search-sec-target">
+            <div class="search-sec-head">
+              <h2>${I.target} 正在找「${esc(q)}」相關客戶或合作對象 <span class="section-count">${target.length} 位</span></h2>
+              <p class="search-sec-sub">你正好在這個領域或手上有這類客群？這些老闆都在找你合作</p>
+            </div>
+            <div class="grid-members">`;
+        target.forEach((m, i) => { html += memberCardHTML(m, i, true, true, matchReasonHTML(m._targetFields, query, true)); });
+        html += `</div></section>`;
       }
       if(seats.length){
         html += `
           <section class="seat-results" aria-labelledby="seat-results-title">
-            <h2 id="seat-results-title">招募中的席次 <span class="section-count">${seats.length} 筆</span></h2>
+            <h2 id="seat-results-title">本分會還在招募的專業席次 <span class="section-count">${seats.length} 筆</span></h2>
             <div class="seat-grid">`;
         seats.forEach(s => {
           html += `
@@ -768,6 +855,10 @@
         html += `
             </div>
           </section>`;
+      }
+      const totalMatched = direct.length + target.length;
+      if(totalMatched > 0){
+        html += `<div class="visit-nudge search-nudge">${I.ticket}<div class="visit-nudge-text"><b>想認識上面這 ${totalMatched} 位夥伴？</b><span>來參訪一次例會，一次跟大家面對面對接。</span></div><a class="visit-nudge-btn" href="visitor.html?q=${qParam}">我要報名參訪</a></div>`;
       }
     }
     app.innerHTML = html;
@@ -857,8 +948,12 @@
     skipLink.addEventListener("click", e => { e.preventDefault(); app.focus(); });
   }
 
-  /* 招募橫幅「還有 N 席」展開/收合:藏的席次數直接從 DOM 數,收合時按鈕字才對得回去 */
+  /* 招募橫幅「還有 N 席」展開/收合＋首頁重抽從缺專業卡包按鈕 */
   app.addEventListener("click", e => {
+    if(e.target.closest && e.target.closest('[data-act="open-pack"]')){
+      if(typeof window.openPopupAd === "function") window.openPopupAd();
+      return;
+    }
     const btn = e.target.closest && e.target.closest(".recruit-more");
     if(!btn) return;
     const banner = btn.closest(".recruit-banner");

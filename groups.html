@@ -272,6 +272,15 @@
   }
   /* 螢幕放大用的 zoom 只給畫面看;列印一律回到原尺寸。 */
   @media print{.sheet{zoom:1 !important;}}
+  @media screen{
+    .sheet:not(.exporting) .g-h[data-gid],
+    .sheet:not(.exporting) .g-list li[data-mid],
+    .sheet:not(.exporting) .g-list li.recruit[data-gid]{cursor:pointer;}
+    .sheet:not(.exporting) .g-list li[data-mid]:hover{background:#FDF3F5; border-radius:4px;}
+    .sheet:not(.exporting) .g-list li[data-mid]:hover .n{color:var(--red);}
+    .sheet:not(.exporting) .g-h[data-gid]:hover{filter:brightness(.96);}
+    .sheet:not(.exporting) .g-list li.recruit[data-gid]:hover .t{text-decoration:underline;}
+  }
 </style>
 <style id="large-page-size"></style>
 <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"*admin.html*"}},{"not":{"href_matches":"*notrack*"}},{"not":{"href_matches":"*noad*"}},{"not":{"selector_matches":"[download],[target=_blank]"}}]},"eagerness":"moderate"}]}</script>
@@ -332,7 +341,7 @@
 <script src="data.js?v=9ecee756"></script>
 <script src="data-fresh.js?v=2"></script>
 <script src="qrcode.js"></script>
-<script src="groups-view.js?v=2"></script>
+<script src="groups-view.js?v=3"></script>
 <script>
 (function(){
   "use strict";
@@ -391,10 +400,10 @@
     document.getElementById("btn-print-all").hidden = !large;
     document.getElementById("btn-png").hidden = !single;
     document.querySelector(".toolbar .tip").textContent = single ?
-      "橫式完整單張：姓名下列出公司與已填職稱，可存 JPG／PNG 或單頁橫式 PDF。" : large ?
-      "每組一張大字長圖。姓名、公司、職位完整換行；可選組存 JPG，或將全部小組存為多頁 PDF。" :
-      external ? "標題與日期可點一下改字；總覽可存 JPG 或列印。" :
-      "依目前順序每 6 組一張；選擇頁次分別存 JPG，列印／PDF 會包含全部頁次。標題與日期可點一下改字。";
+      "橫式完整單張：點任一成員可看個人介紹頁；可存 JPG／PNG 或單頁橫式 PDF。" : large ?
+      "每組一張大字長圖：點任一成員可看個人介紹頁；可選組存 JPG 或全部存為多頁 PDF。" :
+      external ? "點任一成員可看個人介紹頁；標題與日期可點一下改字，總覽可存 JPG 或列印。" :
+      "依目前順序每 6 組一張；點任一成員可看個人介紹頁，標題與日期可點一下改字。";
     document.title = (external ? "對外產業小組圖" : "產業小組表") + "｜" + SITE.ORG_NAME;
     sheet.classList.toggle("internal", !external);
     sheet.classList.toggle("public", external);
@@ -548,6 +557,28 @@
     fitGrid(grid);
   }
   render();
+  grid.addEventListener("click", function(e){
+    if(sheet.classList.contains("exporting")) return;
+    if(window.getSelection && window.getSelection().toString()) return;
+    var target = e.target;
+    var memLi = target.closest && target.closest("li[data-mid]");
+    var url = "";
+    if(memLi && memLi.dataset.mid){
+      url = "./#/member/" + encodeURIComponent(memLi.dataset.mid);
+    } else {
+      var recLi = target.closest && target.closest("li.recruit[data-gid]");
+      if(recLi && recLi.dataset.gid){
+        url = "visitor.html?g=" + encodeURIComponent(recLi.dataset.gid) +
+          (recLi.dataset.seat ? "&q=" + encodeURIComponent(recLi.dataset.seat) : "");
+      } else {
+        var gh = target.closest && target.closest(".g-h[data-gid]");
+        if(gh && gh.dataset.gid) url = "./#/group/" + encodeURIComponent(gh.dataset.gid);
+      }
+    }
+    if(!url) return;
+    if(e.metaKey || e.ctrlKey || e.shiftKey) window.open(url, "_blank", "noopener");
+    else location.href = url;
+  });
   window.addEventListener("groups-updated", function(){
     syncFromGroups(true);
     render();
