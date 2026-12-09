@@ -112,7 +112,7 @@
 
 ### 全站回應速度與載入優化（#93）
 
-**狀態：✅ 前端與產線已完成（#93，2026-12-08）；⏳ Worker 即時上線層（`<5 秒上線`）待 #93 合併後貼進 Cloudflare 部署**
+**狀態：✅ 已全部上線並完成正式站實測（#93，2026-12-09）**
 - **根本原因**：體感遲鈍主要來自刻意等待與多餘重繪——搜尋 150ms 防抖、分組卡交錯進場動畫最長延到 780ms、來賓頁阻塞載入約 2MB Google Fonts、`groups.html` 線性迴圈試縮放規模、跨組切換與後台編輯／刷新重複重建整份 DOM 與事件、名片／產品圖／聚光燈／後台預覽仍載原圖、首頁預先下載用不到的 `qrcode.js`，以及發布後得等 60–80 秒 Action＋Pages 重編譯才公開上線。
 - **決定（不動 `data/*.json`；涵蓋前後台與 Worker 即時層）**：
   - 前台名錄（`index.html`、`styles.css?v=8`、`app.js?v=12`）：全站腳本加 `defer`、`qrcode.js` 改點擊分享卡時按需載入、加入 `speculationrules` 預取站內連結、`touch-action:manipulation` 與卡片 `content-visibility:auto`；建立索引 Map 並快取首頁與分組 DOM（從快取秒開）、進場動畫縮至 80ms、搜尋改 IME 安全的 `requestAnimationFrame` 即時繪製；個人頁先墊 `-m.webp` 縮圖背景，名片改 `-l.webp`、產品圖改 `-m.webp`，閒置預載前後位夥伴縮圖， hover/觸控意圖預載目標圖；更新瀏覽數改就地更新快取節點避免破壞快取；監聽 `groups-updated` 重建索引並就地套用最新名單與 `/live-img/` 照片。
@@ -129,6 +129,7 @@
   - 聚光燈：下一位 107.1ms → 71.8ms（raf1；raf2 79.9ms），已畫分享卡觸發下載 0.6ms。
   - 後台操作（12 人大組 G，本機無競爭 Chrome）：切組預覽縮圖 82 KB → 19 KB；成員欄位輸入 10 字 8.1ms → 1.2ms；組名輸入 5 字 6.2ms → 0.6ms；成員下移 8.9ms（raf1 10.8ms）→ 1.8ms（raf1 4.4ms）；快速新增 73.9ms（raf1 74.8ms）→ 26.3ms（raf1 27.2ms）；刪除成員 30.3ms（raf1 39.4ms）→ 1.8ms（raf1 14.5ms）。
   - 發布到公開上線（模擬 GitHub API 150ms、R2 40ms 往返，含 1 張照片）：冷啟動首次發布 + `/live` 重建 + `/live-img` 共 1.94 秒（1941.7ms）；後續熱發布 + `/live` + `/live-img` 共 1.27 秒（1273.6ms）。
+  - 正式站實測（2026-12-09，帳號 ivan 實測 A2 組冷／熱發布並立即還原）：後台登入載入 1.78 秒，發布完成後全新空白分頁 2.37 秒（冷）／1.71 秒（熱）即從 R2 `/live` 看到最新內容，0 個 console 錯誤。
 - **刻意不做**：不新增 R2 bucket 或環境變數，且前端維持相容未部署舊版 Worker；分享卡與 `og:image` 維持原圖（後台實際存檔仍為原圖檔名，僅列表預覽載 `-m.webp`）；保留開卡包驚喜動畫；用 `speculationrules` 的 `prefetch` 而不用 `prerender`（避免未點進去就灌水 GA4 與瀏覽數）。
 
 ---
