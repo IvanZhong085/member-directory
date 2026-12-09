@@ -235,6 +235,48 @@
       "claimedFrom": "p_mtww26uec28",
       "updatedAt": "2026-09-11T14:00:53.476Z",
       "companyPosition": "特助"
+    },
+    {
+      "id": "g1_m_mxfnvlb115ah",
+      "number": "",
+      "name": "顏子淯",
+      "title": "冷鏈溫度即時監控",
+      "services": [
+        "冷鏈溫度即時監控與紀錄。"
+      ],
+      "targets": [
+        "食品加工廠、鮮乳工廠、海鮮批發公司、肉類屠宰批發廠。"
+      ],
+      "have": [
+        "餐酒館客戶、精釀啤酒酒廠、葡萄酒進口商、過往台中BNI會員。"
+      ],
+      "want": [
+        "食品製造、生技產業的老闆或品管主管。"
+      ],
+      "tagline": [
+        "大家好，我是築鏈科技的子淯。",
+        "您有沒有遇過冷凍庫半夜故障，隔天才發現導致整批貨物報廢？",
+        "我們提供24小時冷鏈溫濕度監控、自動紀錄及異常即時通報，節省人力成本，降低貨品損失風險。",
+        "代表性客戶有洲際酒店、萊爾富、壽司郎、豆老爺及西北食品。",
+        "希望各位幫忙引薦**食品製造、生技產業的老闆或品管主管。**",
+        "**冷鏈溫控找子淯，守住品質與信譽！**",
+        "謝謝大家！"
+      ],
+      "image": "g1_m_mxfnvlb115ah_x_64b9509c30.jpg",
+      "card": "g1_m_mxfnvlb115ah_card_7ceac8a996.jpg",
+      "products": [
+        "g1_m_mxfnvlb115ah_p1_2d8f4fecea.jpg",
+        "g1_m_mxfnvlb115ah_p2_4a26ec36a2.jpg",
+        "g1_m_mxfnvlb115ah_p3_aa6ef115b8.jpg",
+        "g1_m_mxfnvlb115ah_p4_4468ae0134.jpg",
+        "g1_m_mxfnvlb115ah_p5_f92de6a329.jpg"
+      ],
+      "company": "築鏈科技股份有限公司",
+      "business_items": "",
+      "website": "https://www.gocochain.com/zh",
+      "dataIssue": true,
+      "claimedFrom": "p_mxfil0mf9zz0",
+      "updatedAt": "2026-12-09T05:02:06.689Z"
     }
   ],
   "recruiting": [
