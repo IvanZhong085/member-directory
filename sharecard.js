@@ -25,16 +25,34 @@ window.ShareTools = (function(){
   function shareUrl(m){ return SITE_BASE + "m/" + encodeURIComponent(m.id) + ".html"; }
   function hashUrl(m){ return SITE_BASE + "#/member/" + encodeURIComponent(m.id); }
   function displayUrl(m){ return shareUrl(m).replace(/^https?:\/\//,""); }
-  function imgSrc(image){ return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image); }
+  function imgSrc(image){
+    if(typeof window !== "undefined" && window.__liveImgUrl){
+      const live = window.__liveImgUrl(image);
+      if(live) return live;
+    }
+    return /^data:image\//.test(image) ? image : "images/" + encodeURIComponent(image);
+  }
 
+  const imgCache = new Map();
   function loadImage(src){
-    return new Promise((resolve) => {
-      if(!src) return resolve(null);
+    if(!src) return Promise.resolve(null);
+    if(imgCache.has(src)) return imgCache.get(src);
+    const p = new Promise((resolve) => {
       const img = new Image();
+      if(/^https?:\/\//.test(src)) img.crossOrigin = "anonymous";
       img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      img.onerror = () => { imgCache.delete(src); resolve(null); };
       img.src = src;
     });
+    imgCache.set(src, p);
+    if(imgCache.size > 24){
+      const oldest = imgCache.keys().next().value;
+      imgCache.delete(oldest);
+    }
+    return p;
+  }
+  function preloadImage(m){
+    if(m && m.image) loadImage(imgSrc(m.image));
   }
 
   function roundRect(ctx, x, y, w, h, r){
@@ -426,6 +444,6 @@ window.ShareTools = (function(){
   return {
     SITE_BASE, shareUrl, hashUrl, displayUrl,
     makeQRCanvas, buildVCard, downloadVCard,
-    renderCard, downloadCanvas, postText, aiPrompt,
+    renderCard, downloadCanvas, postText, aiPrompt, preloadImage,
   };
 })();

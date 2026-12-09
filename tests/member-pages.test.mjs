@@ -56,6 +56,14 @@ test("頁面照片用 WebP 縮圖(有的話),og:image / JSON-LD 仍用原圖", (
   const withThumb = build(groups, { hasThumb: rel => rel === "t/z_m1-m.webp" }).files.get("z_m1.html");
   assert.match(withThumb, /<img class="photo" src="\.\.\/images\/t\/z_m1-m\.webp"/);
   assert.match(withThumb, new RegExp(`<meta property="og:image" content="${SITE.SITE_BASE}images/z_m1\\.jpg">`));
+
+  const mediaGroups = [{ code: "Z9", name: "測試組", members: [{ id: "z_m9", name: "王測試", image: "z_m9.jpg", card: "c1.jpg", products: ["p1.jpg"] }] }];
+  const noMediaThumb = build(mediaGroups, { hasThumb: () => false }).files.get("z_m9.html");
+  assert.match(noMediaThumb, /<section class="card"><h2>名片<\/h2><img src="\.\.\/images\/c1\.jpg"/);
+  assert.match(noMediaThumb, /<div class="products"><img src="\.\.\/images\/p1\.jpg"/);
+  const hasMediaThumb = build(mediaGroups, { hasThumb: rel => rel === "t/c1-l.webp" || rel === "t/p1-m.webp" }).files.get("z_m9.html");
+  assert.match(hasMediaThumb, /<section class="card"><h2>名片<\/h2><img src="\.\.\/images\/t\/c1-l\.webp"/);
+  assert.match(hasMediaThumb, /<div class="products"><img src="\.\.\/images\/t\/p1-m\.webp"/);
 });
 
 const graph = html => {

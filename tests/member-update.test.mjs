@@ -114,6 +114,7 @@ function setMember(w, code, id, patch){
 }
 const keyOf = uid => "updates/req/" + uid + ".json";
 const reqKeys = w => w.r2.keys().filter(k => k.startsWith("updates/req/"));
+const updKeys = w => w.r2.keys().filter(k => k.startsWith("updates/"));
 const reqOf = (w, uid) => w.r2.peekJson(keyOf(uid));
 const expectOf = (w, id, fields, code) => {
   const m = memberOf(w, id, code);
@@ -1296,7 +1297,7 @@ hr("㊻ 套用照片:replace / append / skip,和組檔同一個 commit");
   chk("只有一個 commit(照片和組檔在同一個)", commitsWith(w, "夥伴資料更新").length - n0 === 1);
   const dels = r._r2.filter(c => c.op === "delete");
   chk("★ 成功後一次 delete:請求 + 4 張照片", dels.length === 1 && Array.isArray(dels[0].key) &&
-      eq([...dels[0].key].sort(), allKeys.slice().sort()) && w.r2.keys().length === 0, brief(dels));
+      eq([...dels[0].key].sort(), allKeys.slice().sort()) && updKeys(w).length === 0, brief(dels));
   chk("子請求 ≤ 50", r._cost <= 50, r._cost + " 個");
 }
 {
@@ -1328,7 +1329,7 @@ hr("㊻ 套用照片:replace / append / skip,和組檔同一個 commit");
   const r = await apply(w, sOwner, a.uid, { company:"replace", image:"skip", card:"skip" }, { company:"" });
   chk("★ 照片 skip → 成員卡照片不變、沒有寫任何圖檔、不讀照片;成功後請求與照片一起刪", r.ok && eq(r.applied, ["company"]) &&
       memberOf(w, "g3_m1").image === "" && ![...w.gh.files().keys()].some(p => p.startsWith("images/")) &&
-      r._r2.filter(c => c.op === "get").length === 1 && w.r2.keys().length === 0, brief(r));
+      r._r2.filter(c => c.op === "get" && String(c.key).startsWith("updates/")).length === 1 && updKeys(w).length === 0, brief(r));
   const b = await submit(w, { label:"A1・王大銘", name:"王大銘", changes:{}, photos:{ image: IMG(23) } });
   const nb = await apply(w, sOwner, b.uid, { image:"skip" }, {});
   chk("只有照片、全部 skip → 400 nothing_selected", nb._status === 400 && nb.error === "nothing_selected", brief(nb));
@@ -1386,7 +1387,7 @@ hr("㊽ 套用時照片不見了 → update_image_missing;位元組 / sha256 / m
   chk("沒有碰 GitHub 的寫入(連組檔都沒讀)", r._api <= 2, r._api + " 個 API");
   const r2 = await apply(w, sA1, a.uid, { company:"replace", image:"replace", products:"skip" }, { company:"", image:"" });
   chk("取消勾選商品照之後照常套用;成功後請求與剩下的照片都刪掉", r2.ok && memberOf(w, "g3_m1").image.startsWith("g3_m1_x_") &&
-      eq(memberOf(w, "g3_m1").products, []) && w.r2.keys().length === 0, brief(r2));
+      eq(memberOf(w, "g3_m1").products, []) && updKeys(w).length === 0, brief(r2));
 }
 {
   const w = world();
@@ -1463,7 +1464,7 @@ hr("㊾ 7 張照片的子請求預算:組長 2 輪、總管理員 3 輪;每一�
                         { company:"", image:"", card:"", products:[] });
   w.gh.hooks.before = null;
   chk("總管理員 7 張照片、被搶 2 次 → 第 3 輪成功,7 張都寫進去、R2 清空", r.ok === true && memberOf(w, "g3_m1").products.length === 5 &&
-      [...w.gh.files().keys()].filter(p => p.startsWith("images/g3_m1_")).length === 7 && w.r2.keys().length === 0 && r._cost <= 50,
+      [...w.gh.files().keys()].filter(p => p.startsWith("images/g3_m1_")).length === 7 && updKeys(w).length === 0 && r._cost <= 50,
       brief(r) + " cost=" + r._cost);
 }
 
@@ -1474,14 +1475,14 @@ hr("㊿ 有照片的請求:commit 成功但清除失敗 → 再套用時一次�
   const a = await submit(w, { changes:{ company:"清除失敗" }, photos:{ image: IMG(81) } });
   w.r2.fail = { op:"delete", once:true };
   const r = await apply(w, sOwner, a.uid, { company:"replace", image:"replace" }, { company:"", image:"" });
-  chk("200 cleanupFailed,請求與照片都還在、已解鎖", r.ok && r.cleanupFailed === true && w.r2.keys().length === 2 &&
+  chk("200 cleanupFailed,請求與照片都還在、已解鎖", r.ok && r.cleanupFailed === true && updKeys(w).length === 2 &&
       stateOf(w, a.uid) === "open", brief(r));
   const head0 = w.gh.head;
   const r2 = await apply(w, sOwner, a.uid, { company:"replace", image:"replace" }, { company:"清除失敗", image: memberOf(w, "g3_m1").image });
   const dels = r2._r2.filter(c => c.op === "delete");
   chk("★ 再套用 → 409 update_already_applied,一次 delete 清掉請求與照片,沒有第二個 commit", r2._status === 409 &&
       r2.error === "update_already_applied" && dels.length === 1 && Array.isArray(dels[0].key) && dels[0].key.length === 2 &&
-      w.r2.keys().length === 0 && w.gh.head === head0, brief(r2));
+      updKeys(w).length === 0 && w.gh.head === head0, brief(r2));
 }
 
 /* ══ 51 ══ 不採用 */
@@ -1492,7 +1493,7 @@ hr("(51) /member-update-drop 與 drop-batch:照片跟著請求一起刪");
   const r = await call(w, "/member-update-drop", { session:sA1, uid:a.uid });
   const dels = r._r2.filter(c => c.op === "delete");
   chk("★ 一次 delete:請求 + 2 張照片", r.ok && dels.length === 1 && Array.isArray(dels[0].key) && dels[0].key.length === 3 &&
-      dels[0].key[0] === keyOf(a.uid) && w.r2.keys().length === 0, brief(dels));
+      dels[0].key[0] === keyOf(a.uid) && updKeys(w).length === 0, brief(dels));
   chk("子請求 ≤ 5", r._cost <= 5, r._cost + " 個");
   const b = await submit(w, { changes:{ company:"不採用 2" }, photos:{ image: IMG(93) } });
   const victim = "pending/p_victim/image-0000000000000000.jpg";

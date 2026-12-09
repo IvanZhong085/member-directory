@@ -164,7 +164,7 @@ hr("⑥ 認領成功的完整流程");
       [a1.members[0].image, a1.members[0].card].concat(a1.members[0].products)
         .every(n => files.has("images/" + n)));
   chk("待認領區已移除該筆", pendOf(gh).length === 0);
-  chk("★ R2 在 commit 成功之後才被清空", r2.keys().length === 0);
+  chk("★ R2 在 commit 成功之後才被清空", r2.keys().filter(k => k.startsWith("pending/")).length === 0);
   chk("成員卡帶 claimedFrom", a1.members[0].claimedFrom === pid);
 }
 
@@ -211,7 +211,7 @@ hr("⑧ 兩位組長同時認領同一筆");
   const b1 = JSON.parse(gh.files().get("data/b1.json"));
   chk("恰好一位成功", (rA.ok?1:0) + (rB.ok?1:0) === 1, `A=${!!rA.ok} B=${!!rB.ok}`);
   chk("沒有重複成員卡", !(a1.members.length && b1.members.length));
-  chk("★ 成功方清空 R2、失敗方沒有提前刪", r2.keys().length === 0);
+  chk("★ 成功方清空 R2、失敗方沒有提前刪", r2.keys().filter(k => k.startsWith("pending/")).length === 0);
 }
 
 /* ══ 11 ══ R2 物件缺失或雜湊不符 → 預設擋下,pending 保留。 */

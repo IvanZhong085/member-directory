@@ -103,7 +103,8 @@ export async function renderSingleOverview() {
     for (const m of members) assert.deepEqual(rows.find(row => row.name === m.name), {
       name: m.name, company: profiles[m.id].company, position: profiles[m.id].position || ""
     });
-    assert.equal(rows.filter(r => !r.position).length, 2);
+    const expectedEmpty = members.filter(m => !(profiles[m.id]?.position || "").trim()).length;
+    assert.equal(rows.filter(r => !r.position).length, expectedEmpty);
     assert.equal(await page.locator(".leader, .recruit, .sheet .t").count(), 0);
     await noClipping("單張桌面閱讀版不得重疊、裁字或拆組");
     // 螢幕寬度不足 1800px 時顯示依寬度排欄的閱讀版;橫式 2200px 五欄只在存圖/列印(.exporting)時出現,在那個版面下量。
@@ -167,7 +168,7 @@ export async function renderSingleOverview() {
       emptyPositions: rows.filter(r => !r.position).map(r => r.name), pdfPages: 1,
       ratios: Object.fromEntries(Object.keys(after.fonts).map(k => [k, after.at1000px[k] / before.at1000px[k]])), rows, allPassed: true };
     await writeFile(join(out, "single-overview-verification.json"), JSON.stringify(result, null, 2) + "\n");
-    await writeFile(join(out, "single-overview-preview.html"), '<!doctype html><html lang="zh-Hant"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>對外產業小組圖｜完整單張</title><style>body{margin:0;background:#eee}img{display:block;width:100%;max-width:1100px;height:auto;margin:auto}</style><img alt="雲榮鑽石分會，12 組 89 人完整產業小組圖" src="' + png + '"></html>');
+    await writeFile(join(out, "single-overview-preview.html"), `<!doctype html><html lang="zh-Hant"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>對外產業小組圖｜完整單張</title><style>body{margin:0;background:#eee}img{display:block;width:100%;max-width:1100px;height:auto;margin:auto}</style><img alt="雲榮鑽石分會，${groups.length} 組 ${rows.length} 人完整產業小組圖" src="${png}"></html>`);
     console.log(JSON.stringify({ dimensions, before: before.at1000px, after: after.at1000px, ratios: result.ratios, count: rows.length, pdfPages:1 }));
     return result;
   } finally { if (browser) await browser.close(); await new Promise(r => server.close(r)); }

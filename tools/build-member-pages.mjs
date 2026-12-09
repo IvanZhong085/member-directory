@@ -166,6 +166,7 @@ function head({ title, desc, url, image, imageAlt, ogType, icon, extra = "" }){
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/svg+xml" href="${icon}">
 <style>${CSS}</style>
+<script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"*admin.html*"}},{"not":{"href_matches":"*notrack*"}},{"not":{"href_matches":"*noad*"}},{"not":{"selector_matches":"[download],[target=_blank]"}}]},"eagerness":"moderate"}]}</script>
 ${gaTag(icon)}${extra}</head>`;
 }
 
@@ -285,14 +286,14 @@ function memberPage(m, g, isLeader, ctx){
   const ld = ldScript([page, person, crumbs, ...siteNodes()]);
 
   const photo = isRemoteImage(m.image)
-    ? `<img class="photo" src="../images/${photoPath(m.image, hasThumb)}" alt="${esc(photoAlt)}" width="180" height="225" fetchpriority="high">`
+    ? `<img class="photo" src="../images/${photoPath(m.image, hasThumb)}" alt="${esc(photoAlt)}" width="180" height="225" fetchpriority="high" decoding="async">`
     : "";
   const tagline = list(m.tagline);
   /* 公司名與職稱已在標題區,這裡只在有官網時補一個連結,避免同一行字出現兩次 */
   const companyBlock = hasWebsite(m) ? `<section><h2>公司網站</h2><p style="margin:0"><a href="${esc(m.website)}" rel="noopener" target="_blank">${esc(company) || "公司網站"} ↗</a></p></section>` : "";
-  const card = isRemoteImage(m.card) ? `<section class="card"><h2>名片</h2><img src="../images/${encodeURIComponent(m.card)}" alt="${esc(name)}的名片" loading="lazy" decoding="async"></section>` : "";
+  const card = isRemoteImage(m.card) ? `<section class="card"><h2>名片</h2><img src="../images/${photoPath(m.card, hasThumb, "l")}" alt="${esc(name)}的名片" loading="lazy" decoding="async"></section>` : "";
   const products = (m.products || []).filter(isRemoteImage);
-  const productBlock = products.length ? `<section><h2>商品／服務照片</h2><div class="products">${products.map((p, i) => `<img src="../images/${encodeURIComponent(p)}" alt="${esc(name)}的商品／服務照片 ${i + 1}${profession ? "（" + esc(profession) + "）" : ""}" loading="lazy" decoding="async">`).join("")}</div></section>` : "";
+  const productBlock = products.length ? `<section><h2>商品／服務照片</h2><div class="products">${products.map((p, i) => `<img src="../images/${photoPath(p, hasThumb, "m")}" alt="${esc(name)}的商品／服務照片 ${i + 1}${profession ? "（" + esc(profession) + "）" : ""}" loading="lazy" decoding="async">`).join("")}</div></section>` : "";
   const mates = g.members.filter(x => x !== m);
   const matesBlock = mates.length
     ? `<section><h2><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">同組夥伴・${esc(gl)}</a></h2><ul class="people">${mates.map(x => personCard(x, encodeURIComponent(x.id) + ".html", { hasThumb })).join("")}</ul><p style="margin:8px 0 0;font-size:14px"><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">看${esc(gl)}整組介紹 →</a></p></section>`

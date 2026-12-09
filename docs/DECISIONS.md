@@ -110,6 +110,27 @@
 - **決定（只改前端）**：每個檔一個 `/read` 平行讀；先用 localStorage 快取畫面，伺服器資料回來前畫面設 `inert` 不能編輯；登出清快取。桌機 3.5 秒 → 0.36 秒。
 - **刻意不做**：再快要改 Worker（`MIN_LOGIN_MS` 300ms 是防暴力破解的下限），不值得讓 Ivan 再部署一次。
 
+### 全站回應速度與載入優化（#93）
+
+**狀態：✅ 前端與產線已完成（#93，2026-12-08）；⏳ Worker 即時上線層（`<5 秒上線`）待 #93 合併後貼進 Cloudflare 部署**
+- **根本原因**：體感遲鈍主要來自刻意等待與多餘重繪——搜尋 150ms 防抖、分組卡交錯進場動畫最長延到 780ms、來賓頁阻塞載入約 2MB Google Fonts、`groups.html` 線性迴圈試縮放規模、跨組切換與後台編輯／刷新重複重建整份 DOM 與事件、名片／產品圖／聚光燈／後台預覽仍載原圖、首頁預先下載用不到的 `qrcode.js`，以及發布後得等 60–80 秒 Action＋Pages 重編譯才公開上線。
+- **決定（不動 `data/*.json`；涵蓋前後台與 Worker 即時層）**：
+  - 前台名錄（`index.html`、`styles.css?v=8`、`app.js?v=12`）：全站腳本加 `defer`、`qrcode.js` 改點擊分享卡時按需載入、加入 `speculationrules` 預取站內連結、`touch-action:manipulation` 與卡片 `content-visibility:auto`；建立索引 Map 並快取首頁與分組 DOM（從快取秒開）、進場動畫縮至 80ms、搜尋改 IME 安全的 `requestAnimationFrame` 即時繪製；個人頁先墊 `-m.webp` 縮圖背景，名片改 `-l.webp`、產品圖改 `-m.webp`，閒置預載前後位夥伴縮圖， hover/觸控意圖預載目標圖；更新瀏覽數改就地更新快取節點避免破壞快取；監聽 `groups-updated` 重建索引並就地套用最新名單與 `/live-img/` 照片。
+  - 來賓頁（`visitor.html`）：移除 3 支阻塞的 Google Fonts 樣式表，`.hero h1` 改系統襯線字型、去掉 `.hstat` `backdrop-filter:blur(2px)`、加 `speculationrules` 與 `groups-updated` 就地重繪。
+  - 產業小組表（`groups.html`）：Google Fonts 改非阻塞 `preload`；`fitGrid()` 改二分搜尋 `fitScaleBinary` 並共用 `Range` 加速匯出，單張 JPG 繪圖加單行快速路徑；監聽 `groups-updated` 同步頁數、選單與圖表。
+  - 聚光燈與分享卡（`spotlight.html`、`spotlight.js?v=3`、`sharecard.js?v=8`）：加查表 Map 與圖片快取、預覽縮圖改 `-s.webp`、預載相鄰夥伴圖片、分享卡畫布快取免重繪秒下載、支援 `/live-img/` 跨域載入與 `groups-updated` 更新選單。
+  - 靜態個人頁（`tools/build-member-pages.mjs`、`m/`、`sitemap.xml`）：名片改 `-l.webp`、產品圖改 `-m.webp`、加 `decoding="async"` 與 `speculationrules`（`og:image` 與 JSON-LD 仍留原圖）。
+  - 後台編輯加速（`admin.html`、`admin.js?v=17`）：卡片加 `content-visibility:auto`、預覽改載 `-m.webp`（附 `data-full` 原圖退路）、`clone` 優先用 `structuredClone`、事件委派 `wireMemberList` 取代逐卡綁定、新增／移動／複製／刪除與側邊欄就地更新 DOM 節點（`syncSidebarActiveItem`、`syncMemberCardOrder`、`replaceMemberCard`）、`bootData()` 若快取與線上資料相同就保留 DOM 不閃爍、裁切與縮圖改用 `URL.createObjectURL`、`120ms` 防抖 `validate()`、記憶化 `renderDash()`、`buildPublishPayload()` 平行雜湊照片並與 `normalizePhotosInMemory()` 共用 `photoMap`、`utf8ToB64` 分塊、支援新版 Worker `batchRead` 批次讀取。
+  - 發布後 5 秒內公開上線（R2 Live Overlay：`worker/publish-relay.js`、`data-fresh.js?v=2`、各頁 Worker `preconnect`、`sync.yml`、`tools/build-thumbs.mjs`）：沿用既有 `PENDING_IMAGES` R2 存 `live/snapshot.json`（15 分鐘視窗、ETag CAS、外部 PR 改動 `main` 核對 GitHub `HEAD` 並重建、`superseded` 版本鏈讓舊快取 0 次 GitHub API 讀取直接升級）與 `live/img/<name>`（24 小時 TTL）；`/publish`、`/claim`、`/member-update-apply`、`/recycle-restore` 皆即時寫入，管理員同分頁靠 `sessionStorage` 零等待交接；完全向下相容舊版 Worker；另加 `sync.yml` `sharp` 快取及 `build-thumbs.mjs` 已雜湊縮圖跳過＋4 並發轉檔加速產線。
+- **實測成效（本機無競爭 Chrome & 模擬延遲）**：
+  - 首頁載入：DCL 547ms → 304ms、FCP 428ms → 300ms、Load 948ms → 434ms、總下載 352 KB → 308 KB；切換小組（冷啟動）raf2 155.8ms → 41.4ms（已快取 raf1 12.3ms）、進場動畫 780ms → 80ms；搜尋輸入到出結果 166ms（可見 212.5ms）→ 8.2ms（raf1；raf2 23.3ms）；切夥伴詳細頁 raf1 53.4ms → 37.7ms（raf2 95.7ms → 74.0ms），例如 `m/g3_m7.html` 名片 177 KB → 26 KB、產品圖 240 KB + 391 KB → 18 KB + 29 KB。
+  - 來賓頁：38 請求 / 2019 KB → 7 請求 / 131 KB（減重約 93%）。
+  - 產業小組表（1400px）：內部縮放 328.6ms → 25.4ms、切對外總覽 771.8ms → 147.5ms、切完整單張 73.3ms → 33.0ms、單張 6600×5057 JPG 匯出 2911ms → 1263ms。
+  - 聚光燈：下一位 107.1ms → 71.8ms（raf1；raf2 79.9ms），已畫分享卡觸發下載 0.6ms。
+  - 後台操作（12 人大組 G，本機無競爭 Chrome）：切組預覽縮圖 82 KB → 19 KB；成員欄位輸入 10 字 8.1ms → 1.2ms；組名輸入 5 字 6.2ms → 0.6ms；成員下移 8.9ms（raf1 10.8ms）→ 1.8ms（raf1 4.4ms）；快速新增 73.9ms（raf1 74.8ms）→ 26.3ms（raf1 27.2ms）；刪除成員 30.3ms（raf1 39.4ms）→ 1.8ms（raf1 14.5ms）。
+  - 發布到公開上線（模擬 GitHub API 150ms、R2 40ms 往返，含 1 張照片）：冷啟動首次發布 + `/live` 重建 + `/live-img` 共 1.94 秒（1941.7ms）；後續熱發布 + `/live` + `/live-img` 共 1.27 秒（1273.6ms）。
+- **刻意不做**：不新增 R2 bucket 或環境變數，且前端維持相容未部署舊版 Worker；分享卡與 `og:image` 維持原圖（後台實際存檔仍為原圖檔名，僅列表預覽載 `-m.webp`）；保留開卡包驚喜動畫；用 `speculationrules` 的 `prefetch` 而不用 `prerender`（避免未點進去就灌水 GA4 與瀏覽數）。
+
 ---
 
 ## 四、搜尋引擎（SEO）
@@ -163,7 +184,8 @@
 
 ## 七、產業小組表
 
-**狀態：✅ 已上線（#59 2026-10-04、#61 2026-10-29、#67／#74 2026-12-01）；⏳ main 上 groups-browser 測試仍紅，見 ROADMAP。**
+**狀態：✅ 已上線（#59 2026-10-04、#61 2026-10-29、#67／#74 2026-12-01；#93 2026-12-08 修復 groups-browser 測試）。**
 
 - 自動渲染成 JPG（#59），因為外部的 LINE bot（Apps Script）沒有瀏覽器，需要現成圖片；名錄版本沒變就跳過，避免多餘提交。
 - 字體放大（#61）、溢出時先套縮放再量、容許值歸零（#67），溢出就不發布（#74）。
+- 二分搜尋縮放與單張排版修正（#93，2026-12-08）：`fitGrid()` 改為二分搜尋 `fitScaleBinary`（對外版下限降至 0.40、內部版 0.50），把對外列印版 `+4.6px` 溢出修正為 `-3.7px`（`scale 0.60`）；`.sheet.single` 調整 `line-height: 1.48` 與級距（`.n` 24px、`.details` 20px、`.g-h` 23px）避免 Noto Sans CJK 漢字上下裁切重疊；`tools/render-single-overview.mjs` 改從 `data/_public-profiles.json` 動態計算預期無資料人數與動態標題文字。
