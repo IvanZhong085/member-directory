@@ -263,6 +263,7 @@
         <div class="vfield span2"><input id="v-ref" name="referrer" placeholder=" " autocomplete="off" maxlength="100"><label for="v-ref">引薦人姓名（選填）</label></div>
       </div>
       <div class="vhp" aria-hidden="true"><input id="v-hp" name="website" tabindex="-1" autocomplete="off" placeholder=" "><label for="v-hp">網站</label></div>
+      <p class="vhint" id="v-interest-hint" hidden></p>
       <button class="cta-btn" id="cta-submit" type="submit">送出報名</button>
       <p class="vhint">電話與 LINE ID 僅供分會夥伴與你聯繫確認場次，不會公開在名錄網站上。</p>
       <div class="vmsg" id="cta-msg" hidden role="status" aria-live="polite"></div>
@@ -341,32 +342,51 @@
 
   /* ── 從名錄帶過來的脈絡 ──
      成員頁帶 ?m=成員id、群組頁帶 ?g=組id、搜尋帶 ?q=關鍵字。找得到就在報名標題下說一句,
-     讓來賓知道報名後會有人幫他安排;找不到就當沒這回事,不報錯。
-     搜尋頁的席次卡片會同時帶 ?g 與 ?q:來賓是搜了某個關鍵字才點進來的,那個字不能在這裡被吃掉,
-     所以組名那句後面接著把關鍵字複述一次。
-     只顯示、不送進表單:Google 表單目前沒有對應欄位,之後表單加了欄位再一起帶。 */
+     並於送出內嵌表單時併進 referrer 欄位傳給接待團隊;找不到就當沒這回事,不報錯。 */
+  var visitorInterest = "";
   function renderVisitorContext(){
     var old = document.getElementById("cta-context");
     if(old) old.remove();
+    visitorInterest = "";
     var params = new URLSearchParams(location.search);
     var text = "";
     var mid = params.get("m"), gid = params.get("g"), q = (params.get("q") || "").trim();
     // 用 Array.from 切,才不會把 emoji 之類的代理對從中間剪斷
-    var qPart = q ? "你在找「<b>" + esc(Array.from(q).slice(0, 40).join("")) + "</b>」" : "";
+    var qClip = q ? Array.from(q).slice(0, 40).join("") : "";
+    var qPart = qClip ? "你在找「<b>" + esc(qClip) + "</b>」" : "";
     if(mid){
       GROUPS.forEach(function(g){
         if(text) return;
         g.members.forEach(function(m){
-          if(!text && m.id === mid) text = "你想認識的是 <b>" + esc(m.name) + "</b>(" + esc(g.code) + "・" + esc(g.name) + ")—— 報名後接待夥伴會幫你安排。";
+          if(!text && m.id === mid){
+            text = "你想認識的是 <b>" + esc(m.name) + "</b>(" + esc(g.code) + "・" + esc(g.name) + ")—— 報名後接待夥伴會幫你安排。";
+            visitorInterest = "想認識 " + m.name + "(" + g.code + ")";
+          }
         });
       });
     }
     if(!text && gid){
       GROUPS.forEach(function(g){
-        if(!text && g.id === gid) text = "你想認識 <b>" + esc(g.code) + "・" + esc(g.name) + "</b> 的夥伴" + (qPart ? "," + qPart : "") + " —— 報名後接待夥伴會幫你安排。";
+        if(!text && g.id === gid){
+          text = "你想認識 <b>" + esc(g.code) + "・" + esc(g.name) + "</b> 的夥伴" + (qPart ? "," + qPart : "") + " —— 報名後接待夥伴會幫你安排。";
+          visitorInterest = "想看 " + g.code + "・" + g.name + (q ? "（找：" + Array.from(q).slice(0, 20).join("") + "）" : "");
+        }
       });
     }
-    if(!text && qPart) text = qPart + "—— 報名後接待夥伴會幫你留意。";
+    if(!text && qPart){
+      text = qPart + "—— 報名後接待夥伴會幫你留意。";
+      visitorInterest = "站內搜尋「" + Array.from(q).slice(0, 30).join("") + "」";
+    }
+    var hint = document.getElementById("v-interest-hint");
+    if(hint){
+      if(visitorInterest){
+        hint.textContent = "送出報名時會自動附上給接待夥伴：「" + visitorInterest + "」";
+        hint.hidden = false;
+      } else {
+        hint.textContent = "";
+        hint.hidden = true;
+      }
+    }
     if(!text) return;
     var p = document.createElement("p");
     p.className = "cta-context";
@@ -534,6 +554,11 @@
         return;
       }
 
+      var rawReferrer = body.referrer;
+      if(visitorInterest){
+        body.referrer = (rawReferrer ? rawReferrer + "｜" + visitorInterest : visitorInterest).slice(0, 100);
+      }
+
       btn.disabled = true;
       var label = btn.textContent;
       btn.textContent = "送出中…";
@@ -548,7 +573,7 @@
           form.reset();
           say("報名成功 ✔ 我們會盡快與你聯繫，確認場次與座位。", "ok");
           btn.textContent = "已送出";
-          showNextSteps(body.referrer);
+          showNextSteps(rawReferrer);
           if(window.mdTrack) window.mdTrack("generate_lead", { form: "visitor" });   // 不送引薦人姓名:個資不進 GA
           return;   // 成功就不要讓人重複送出
         }

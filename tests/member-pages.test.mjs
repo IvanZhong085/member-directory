@@ -112,6 +112,10 @@ test("內部連結:同組夥伴、小組頁、一覽頁互相連得到", () => {
   const { byType } = graph(gp);
   assert.deepEqual(byType("CollectionPage").mainEntity.itemListElement.map(x => x.url), [SITE.SITE_BASE + "m/z_m1.html", SITE.SITE_BASE + "m/z_m2.html"]);
   assert.match(files.get("index.html"), /href="g\/Z9\.html"/);
+  const lineHref = [...p1.matchAll(/href="(https:\/\/line\.me\/R\/share\?text=[^"]+)"/g)][0];
+  assert.ok(lineHref, "成員靜態頁要有 LINE 轉傳／請人引薦連結");
+  const lineText = decodeURIComponent(lineHref[1]);
+  assert.ok(lineText.includes("王小明") && lineText.includes("m/z_m1.html"), "LINE 轉傳文案需帶入成員姓名與個人頁網址");
 });
 
 test("關於段落用完整句子寫出公司、專業、服務、適合對象", () => {

@@ -16,18 +16,6 @@
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   }
   var day = today();
-  if (cfg.startDate && day < cfg.startDate) return;
-  if (cfg.endDate && day > cfg.endDate) return;
-
-  // 網址帶 ?noad 可暫時關掉(例如會議投影時);?ad 可強制顯示(檢查內容用)
-  // 參數要整個字比對(?ad、?ad=1、&ad&),避免 ?ad-campaign=… 之類的網址也被當成強制顯示
-  var qs = location.search;
-  if (/[?&]noad(=|&|$)/.test(qs)) return;
-  var force = /[?&]ad(=|&|$)/.test(qs);
-
-  // 只在名錄首頁出現。別人分享的個人連結(#/member/…)、從 Google 個人頁按「在名錄中查看」、
-  // 從參訪頁點進某一組(#/group/…)的人,是來找特定的人或組,廣告擋在前面只會礙事。
-  if (!/^#?\/?$/.test(location.hash)) return;
 
   // 「看過」的紀錄:換 id 就等於換一檔新廣告,所有人會再看到一次
   var key = "popup-ad-seen:" + (cfg.id || "default");
@@ -43,7 +31,6 @@
     } catch (e) { return false; }
   }
   function markSeen() { try { store && store.setItem(key, day); } catch (e) {} }
-  if (!force && seen()) return;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -439,6 +426,21 @@
     // 一出現就算看過:就算使用者直接關分頁,今天也不會再被打擾
     markSeen();
   }
+  window.openPopupAd = show;
+
+  if (cfg.startDate && day < cfg.startDate) return;
+  if (cfg.endDate && day > cfg.endDate) return;
+
+  // 網址帶 ?noad 可暫時關掉(例如會議投影時);?ad 可強制顯示(檢查內容用)
+  // 參數要整個字比對(?ad、?ad=1、&ad&),避免 ?ad-campaign=… 之類的網址也被當成強制顯示
+  var qs = location.search;
+  if (/[?&]noad(=|&|$)/.test(qs)) return;
+  var force = /[?&]ad(=|&|$)/.test(qs);
+
+  // 只在名錄首頁出現。別人分享的個人連結(#/member/…)、從 Google 個人頁按「在名錄中查看」、
+  // 從參訪頁點進某一組(#/group/…)的人,是來找特定的人或組,廣告擋在前面只會礙事。
+  if (!/^#?\/?$/.test(location.hash)) return;
+  if (!force && seen()) return;
 
   // defer 腳本執行時 HTML 已解析完、名錄也已畫出,直接顯示;delayMs 只在想刻意晚一點時才設
   var delay = typeof cfg.delayMs === "number" ? cfg.delayMs : 0;

@@ -268,6 +268,83 @@ try {
     await ctx.close();
   }
 
+  /* ── Part 4：商務對接搜尋雷達、總圖可點成員、一鍵引薦、重抽卡包與參訪脈絡送出 ── */
+  {
+    const ctx = await browser.newContext({ viewport:{ width:1280, height:900 } });
+    const errors = [];
+    const visitorPayloads = [];
+    await ctx.route("**/*", route => {
+      const u = new URL(route.request().url());
+      if(u.hostname === "127.0.0.1") return route.continue();
+      if(u.hostname !== "member-directory-relay.retetrhjj123.workers.dev") return route.abort();
+      const cors = { "Access-Control-Allow-Origin":"*", "Cache-Control":"no-store" };
+      const json = (b, st = 200) => route.fulfill({ status:st, contentType:"application/json", headers:cors, body: JSON.stringify(b) });
+      if(u.pathname === "/ping") return json({ ok:true, caps:{ visitor:true, live:true } });
+      if(u.pathname === "/visitor"){
+        visitorPayloads.push(route.request().postDataJSON());
+        return json({ ok:true });
+      }
+      if(u.pathname === "/live") return json({ ok:true, live:false, fresh:true });
+      if(u.pathname === "/views") return json({ ok:true, count:1 });
+      return json({ ok:true });
+    });
+
+    const page = await ctx.newPage();
+    page.on("pageerror", e => errors.push(e.message));
+    await page.addInitScript(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: t => { window.__copied.push(String(t)); return Promise.resolve(); } },
+      });
+    });
+
+    // 1. 首頁按鈕與重抽卡包 + 對接標籤數量
+    await page.goto(base + "/index.html?noad");
+    await page.waitForSelector(".match-radar .radar-chip");
+    ok(await page.locator(".hero-pill-visitor").isVisible(), "首頁顯示來賓報名入口鈕");
+    ok((await page.locator(".match-radar .radar-chip").count()) >= 3, "首頁顯示熱門商務對接關鍵字標籤");
+    await page.click('[data-act="open-pack"]');
+    await page.waitForSelector("dialog.pad.pad-draw[open]");
+    ok(true, "點擊「再抽一包從缺專業」可重新開啟開卡包對話框");
+    await page.keyboard.press("Escape");
+
+    // 2. 點擊「餐飲」驗證三層搜尋對接結果與高亮命中片段
+    await page.locator('.match-radar .radar-chip', { hasText: "餐飲" }).click();
+    await page.waitForSelector(".search-sec-target .match-reason mark");
+    ok((await page.locator(".search-sec").first().textContent()).includes("提供相關專業／服務"), "搜尋顯示提供相關專業／服務區");
+    ok((await page.locator(".search-sec-target").textContent()).includes("正在找「餐飲」相關客戶或合作對象"), "搜尋區分出正在找這類客戶／合作對象的老闆");
+    ok((await page.locator(".search-sec-target .match-reason mark").first().textContent()) === "餐飲", "卡片標註命中欄位並高亮關鍵字");
+    ok(await page.locator(".search-nudge").isVisible(), "搜尋結果底部附來賓參訪引導");
+
+    // 3. 總圖點成員直接開啟個人頁並測試「請幫我引薦」複製鈕
+    const firstMember = BASE_GROUPS[0].members[0];
+    await page.goto(base + "/groups.html");
+    await page.waitForFunction(() => document.querySelector("#public-status")?.dataset.state === "ready");
+    await page.locator(`#grid li[data-mid="${firstMember.id}"]`).first().click();
+    await page.waitForSelector("#share-intro");
+    await page.click("#share-intro");
+    await page.waitForFunction(() => /已複製引薦訊息/.test(document.getElementById("share-intro")?.textContent || ""));
+    const copiedList = await page.evaluate(() => window.__copied);
+    ok(copiedList.some(t => t.includes(firstMember.name) && t.includes(`m/${firstMember.id}.html`)), "「請幫我引薦」複製含姓名與個人頁連結的文案");
+
+    // 4. 來賓參訪頁帶著 ?m= 送出時，referrer 附上想認識對象
+    await page.goto(base + "/visitor.html?m=" + encodeURIComponent(firstMember.id));
+    await page.waitForSelector("#cta-form:not([hidden])");
+    ok((await page.locator("#v-interest-hint").textContent()).includes(firstMember.name), "參訪表單顯示即將自動附上的想認識夥伴提示");
+    await page.fill("#v-name", "王來賓");
+    await page.fill("#v-phone", "0912345678");
+    await page.fill("#v-line", "wang_guest");
+    await page.fill("#v-job", "餐飲設備");
+    await page.click("#cta-submit");
+    await page.waitForFunction(() => /報名成功/.test(document.getElementById("cta-msg")?.textContent || ""));
+    ok(visitorPayloads.length === 1 && visitorPayloads[0].referrer.includes("想認識 " + firstMember.name), "參訪表單送出時把想認識對象併入 referrer 欄位");
+    ok(!(await page.locator("#next-steps").textContent()).includes("記得跟"), "未手填引薦人時，完成頁不誤顯示聯絡引薦人步驟");
+
+    ok(errors.length === 0, "第二批全流程無頁面錯誤：" + errors.join(" | "));
+    await ctx.close();
+  }
+
   console.log(`live-browser: PASS (${passed} 項)`);
 } finally {
   await browser.close();

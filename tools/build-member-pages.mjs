@@ -123,6 +123,7 @@ ul{margin:0;padding-left:20px}
 .cta{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}
 .btn{display:inline-block;text-decoration:none;font-weight:700;border-radius:999px;padding:10px 18px;border:2px solid var(--red);color:var(--red-dark)}
 .btn.primary{background:var(--red);color:#fff}
+.btn.line{border-color:#06C755;color:#057A35}
 .products{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
 .products img,.card img{width:100%;border-radius:10px;border:1px solid var(--border)}
 .card img{max-width:420px}
@@ -299,6 +300,9 @@ function memberPage(m, g, isLeader, ctx){
     ? `<section><h2><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">同組夥伴・${esc(gl)}</a></h2><ul class="people">${mates.map(x => personCard(x, encodeURIComponent(x.id) + ".html", { hasThumb })).join("")}</ul><p style="margin:8px 0 0;font-size:14px"><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">看${esc(gl)}整組介紹 →</a></p></section>`
     : "";
 
+  const introMsg = `嗨！我在 ${ORG} 會員名錄看到「${name}${profession ? "｜" + profession : ""}${company ? "（" + company + "）" : ""}」，對他的專業很有興趣，方便幫我引薦認識或安排 1-to-1 交流嗎？\n${url}`;
+  const lineShareUrl = "https://line.me/R/share?text=" + encodeURIComponent(introMsg);
+
   return `${head({ title, desc, url, image: img, imageAlt: photoAlt, ogType: "profile", icon: "../favicon.svg", extra: ld })}
 <body>
 ${topBar("../")}
@@ -327,6 +331,7 @@ ${card}
 ${productBlock}
 <div class="cta">
 <a class="btn primary" href="${esc(appLink)}">在名錄中查看・分享／QR／存通訊錄</a>
+<a class="btn line" href="${esc(lineShareUrl)}" target="_blank" rel="noopener">LINE 轉傳／請人引薦</a>
 <a class="btn" href="../visitor.html?m=${encodeURIComponent(m.id)}">想認識${esc(name)}？報名參訪</a>
 </div>
 ${modified ? `<p class="updated">資料更新：<time datetime="${modified}">${modified}</time></p>` : ""}

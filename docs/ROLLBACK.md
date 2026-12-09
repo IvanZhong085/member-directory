@@ -1,5 +1,11 @@
 # 回滾紀錄
 
+## 2026-12-09 第二批改版（商務對接搜尋雷達、小組總圖點人看頁、外分會一鍵引薦、來賓脈絡帶入與隨時重開卡包）前
+
+**回滾點：`f30c95c48518011c44d33176d9b2b67cb6f6dd04`**（改版前的 main）。這時搜尋結果未區分「提供服務」與「正在找這類客戶／合作對象」且未亮顯命中原因、`groups.html` 成員列不可點擊、個人頁與 `m/` 尚無一鍵引薦訊息、`visitor.html` 未將 `?m=`/`?g=`/`?q=` 脈絡帶入表單送出，且首頁尚無「再抽一包從缺專業」重播按鈕。
+
+本次改動涵蓋純前端檔案（`index.html`、`app.js`、`styles.css`、`popup-ad.js`、`groups-view.js`、`groups.html`、`visitor.html`）、靜態頁產生器（`tools/build-member-pages.mjs` 與重建的 `m/`）、測試與文件，**不動 `data/*.json`、不動 Cloudflare Worker、保留開站抽卡彈窗 `frequency:"always"`**。要撤回就在 GitHub 該 PR 頁面按「Revert」；不要直接把 `main` 重設回這個 SHA（會丟掉之後同步進來的夥伴資料）。
+
 ## 2026-12-09 第一批小修（路由容錯、版本號統一、分會別名補齊與 #93 文件結案）前
 
 **回滾點：`67e564ed80da2cc6f41ebd7b2c2ef04805a086b8`**（改版前的 main）。這時路由尚未相容無斜線寫法（如 `#group/g9`）、各頁 `site-config.js?v=` 版本號尚未統一，且 `site-config.js` 的 `ORG_ALIASES` 尚未補上「BNI 雲榮分會」「雲榮分會」。
@@ -88,5 +94,6 @@ git push
 | #89 首頁補齊 BNI 與雲榮分會文字與結構化資料 | `398bd61d270c86c9fba46bcae121e9dde8ed2e3b` |
 | #90 後台秒開（平行讀檔＋快取先畫） | `db04f3caf95b4eeb936eafff8b19278033b6943f` |
 | #93 修復產業小組測試紅燈、全站與後台加速、5 秒內即時上線層（回滾點 a9da477） | `bfdfd4d391b602afe895113fe6dddd7dc9ae577f` |
+| #94 第一批小修：路由容錯、版本號統一、分會別名補齊與 #93 文件結案（回滾點 67e564e） | `76b145eb419059b128f29e9487c6cf40463d2245` |
 
 #62 的廣告也可以不用 revert：把 `site-config.js` 的 `POPUP_AD` 關掉即可停用。
