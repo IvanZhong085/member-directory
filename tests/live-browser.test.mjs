@@ -299,10 +299,12 @@ try {
       });
     });
 
-    // 1. 首頁按鈕與重抽卡包 + 對接標籤數量
+    // 1. 首頁按鈕與重抽卡包 + 對接標籤數量 + 分會 Facebook 入口
     await page.goto(base + "/index.html?noad");
     await page.waitForSelector(".match-radar .radar-chip");
     ok(await page.locator(".hero-pill-visitor").isVisible(), "首頁顯示來賓報名入口鈕");
+    ok((await page.locator(".hero-pill-fb").getAttribute("href") || "").includes("facebook.com"), "首頁顯示分會 Facebook 粉專按鈕");
+    ok((await page.locator("#footer-fb").getAttribute("href") || "").includes("facebook.com"), "頁尾顯示分會 Facebook 粉專連結");
     ok((await page.locator(".match-radar .radar-chip").count()) >= 3, "首頁顯示熱門商務對接關鍵字標籤");
     await page.click('[data-act="open-pack"]');
     await page.waitForSelector("dialog.pad.pad-draw[open]");
@@ -331,6 +333,7 @@ try {
     // 4. 來賓參訪頁帶著 ?m= 送出時，referrer 附上想認識對象
     await page.goto(base + "/visitor.html?m=" + encodeURIComponent(firstMember.id));
     await page.waitForSelector("#cta-form:not([hidden])");
+    ok((await page.locator("#v-fb-foot").getAttribute("href") || "").includes("facebook.com"), "來賓頁顯示分會 Facebook 粉專連結");
     ok((await page.locator("#v-interest-hint").textContent()).includes(firstMember.name), "參訪表單顯示即將自動附上的想認識夥伴提示");
     await page.fill("#v-name", "王來賓");
     await page.fill("#v-phone", "0912345678");

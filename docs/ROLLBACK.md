@@ -1,5 +1,11 @@
 # 回滾紀錄
 
+## 2026-12-09 新增分會 Facebook 粉絲專頁連結與結構化資料 sameAs 前
+
+**回滾點：`32447da1042c43628b567121216e97b26aeb03a9`**（改動前的 main）。這時 `site-config.js` 尚未設定 `FACEBOOK_URL`，首頁、來賓頁、聚光燈、後台工具列與 `m/` 靜態頁尚未加上分會 Facebook 粉絲專頁入口，且 `Organization` 結構化資料尚未掛上 `sameAs`。
+
+本次僅改前端設定與頁面（`site-config.js`、`index.html`、`app.js`、`styles.css`、`visitor.html`、`groups.html`、`spotlight.html`、`spotlight.js`、`admin.html`、`admin.js`）、靜態頁產生器與重建的 `m/`、測試與文件，**不動 `data/*.json`、不動 Cloudflare Worker**。要撤回就在 GitHub 該 PR 頁面按「Revert」（或將 `site-config.js` 的 `FACEBOOK_URL` 留空即可一鍵隱藏）；不要直接把 `main` 重設回這個 SHA。
+
 ## 2026-12-09 補升 styles.css?v=9 快取版本號與文件紀錄前
 
 **回滾點：`3a0b7916248061ec81e6a643522bff1a074a5bd3`**（本次補丁前的 main）。這時 `index.html`、`spotlight.html`、`admin.html` 仍引用 `styles.css?v=8`，回訪使用者在 GitHub Pages 快取期間可能拿到不含第二批新樣式的舊 CSS。
@@ -102,5 +108,6 @@ git push
 | #93 修復產業小組測試紅燈、全站與後台加速、5 秒內即時上線層（回滾點 a9da477） | `bfdfd4d391b602afe895113fe6dddd7dc9ae577f` |
 | #94 第一批小修：路由容錯、版本號統一、分會別名補齊與 #93 文件結案（回滾點 67e564e） | `76b145eb419059b128f29e9487c6cf40463d2245` |
 | #95 第二批改版：商務對接搜尋雷達、小組總圖點人看頁、一鍵引薦、來賓脈絡帶入與隨時重抽卡包（回滾點 f30c95c） | `490c992cf407d15c82feb5fad574378ef39f3baf` |
+| #96 補升 styles.css?v=9 快取版本號並補齊 #95 回滾紀錄（回滾點 3a0b791） | `32447da1042c43628b567121216e97b26aeb03a9` |
 
 #62 的廣告也可以不用 revert：把 `site-config.js` 的 `POPUP_AD` 關掉即可停用。

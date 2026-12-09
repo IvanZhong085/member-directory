@@ -170,16 +170,19 @@ test("sitemap 列出首頁、一覽頁、小組頁與每位成員,lastmod 與照
 });
 
 test("site-config 的 AREA 填了才出現在標題、描述與分會資料(不替個別夥伴猜地址)", () => {
-  const out = build(groups, { seo: { AREA: "雲林", ORG_ALIASES: ["BNI 測試分會"] } }).files;
+  const out = build(groups, { seo: { AREA: "雲林", ORG_ALIASES: ["BNI 測試分會"], FACEBOOK_URL: "https://www.facebook.com/profile.php?id=100076164792526" } }).files;
   const page = out.get("z_m1.html");
   assert.match(page, new RegExp(`<title>[^<]*｜雲林・${SITE.ORG_NAME}</title>`));
   assert.match(page, /<meta name="description" content="[^"]*雲林・/);
+  assert.match(page, /<a href="https:\/\/www\.facebook\.com\/profile\.php\?id=100076164792526" target="_blank" rel="noopener noreferrer">Facebook 粉專<\/a>/);
   const org = graph(page).byType("Organization");
   assert.deepEqual(org.alternateName, ["BNI 測試分會"]);
   assert.equal(org.areaServed.name, "雲林");
+  assert.deepEqual(org.sameAs, ["https://www.facebook.com/profile.php?id=100076164792526"]);
   assert.equal(graph(page).byType("Person").homeLocation, undefined);
-  const plain = build(groups, { seo: { AREA: "" } }).files.get("z_m1.html");
-  assert.doesNotMatch(plain, /雲林/);
+  const plain = build(groups, { seo: { AREA: "", FACEBOOK_URL: "javascript:alert(1)" } }).files.get("z_m1.html");
+  assert.doesNotMatch(plain, /雲林|Facebook 粉專|javascript:/);
+  assert.equal(graph(plain).byType("Organization").sameAs, undefined);
 });
 
 /* 只用 schema.org 真的有、且掛在正確型別上的屬性(2026-12 對照 schemaorg-current-https.jsonld 驗過)。
@@ -189,7 +192,7 @@ const SCHEMA_OK = {
   CollectionPage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb", "mainEntity", "dateModified"],
   Person: ["name", "url", "description", "memberOf", "image", "jobTitle", "hasOccupation", "worksFor", "knowsAbout"],
   Occupation: ["name", "skills"],
-  Organization: ["name", "url", "alternateName", "areaServed"],
+  Organization: ["name", "url", "alternateName", "areaServed", "sameAs"],
   AdministrativeArea: ["name"],
   WebSite: ["url", "name", "inLanguage", "publisher"],
   BreadcrumbList: ["itemListElement"],

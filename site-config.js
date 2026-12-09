@@ -12,6 +12,8 @@ const SITE = {
                             // 讓「地區+行業」的搜尋(如「雲林 豬肉批發」)也對得上;留空就不出現。
   ORG_ALIASES: ["BNI 雲榮鑽石分會", "BNI 雲榮分會", "雲榮分會", "BNI Yunjung Diamond Chapter"],
                             // 別人可能用來搜分會的其他寫法(寫進結構化資料與頁尾)
+  FACEBOOK_URL: "https://www.facebook.com/profile.php?id=100076164792526",
+                            // 分會 Facebook 粉絲專頁(留空就不顯示按鈕;填上去首頁/參訪頁/聚光燈/後台/m/夥伴頁與結構化資料自動帶入)
   /* Cloudflare Worker(發布中介)的網址。非機密:它只認密碼與 Origin,網址本身公開沒關係。
      visitor.html 的內嵌報名表單靠它把資料轉送到 Google 表單。 */
   RELAY_URL: "https://member-directory-relay.retetrhjj123.workers.dev",

@@ -177,6 +177,12 @@
   });
 
   /* ---------- 啟動(支援 ?m=<id> 直接帶入) ---------- */
+  const spFb = $("sp-fb");
+  const spFbUrl = typeof SITE !== "undefined" && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
+  if(spFb){
+    if(spFbUrl) spFb.href = spFbUrl;
+    else spFb.remove();
+  }
   fillGroups();
   const qid = new URLSearchParams(location.search).get("m");
   const start = qid ? memberById.get(qid) : null;

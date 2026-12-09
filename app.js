@@ -206,6 +206,7 @@
     megaphone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>',
     clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
     ticket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg>',
+    facebook: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22 12.06C22 6.504 17.523 2 12 2S2 6.504 2 12.06c0 5.022 3.657 9.184 8.438 9.94v-7.03H7.898v-2.91h2.54V9.845c0-2.522 1.493-3.915 3.777-3.915 1.094 0 2.238.196 2.238.196v2.476h-1.26c-1.243 0-1.63.776-1.63 1.572v1.886h2.773l-.443 2.91h-2.33V22C18.343 21.244 22 17.082 22 12.06Z"/></svg>',
   };
 
   /* 資料最後更新時間：存的是 ISO 字串，前台只顯示到「年/月/日」 */
@@ -392,6 +393,7 @@
       return;
     }
     const canDrawPack = typeof SITE !== "undefined" && SITE.POPUP_AD && SITE.POPUP_AD.enabled && SITE.POPUP_AD.mode === "draw";
+    const fbUrl = typeof SITE !== "undefined" && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
     const radarKeywords = ["餐飲", "團購", "企業", "工廠", "食品", "行銷", "裝潢"];
     const radarItems = radarKeywords.map(kw => {
       const k = kw.toLowerCase();
@@ -434,6 +436,7 @@
         <div class="hero-sub-actions anim" style="--i:3">
           <a class="hero-pill hero-pill-visitor" href="visitor.html">${I.ticket} 我是來賓・報名參訪</a>
           ${canDrawPack ? `<button class="hero-pill hero-pill-pack" type="button" data-act="open-pack">${I.spark} 再抽一包從缺專業</button>` : ""}
+          ${fbUrl ? `<a class="hero-pill hero-pill-fb" href="${esc(fbUrl)}" target="_blank" rel="noopener noreferrer">${I.facebook} Facebook 粉專</a>` : ""}
         </div>
         <div class="hero-stats anim" style="--i:4">
           <div class="stat"><div class="stat-num">${GROUPS.length}</div><div class="stat-label">專業分組</div></div>
@@ -987,6 +990,14 @@
   const mqDesktop = window.matchMedia("(min-width:901px)");
   (mqDesktop.addEventListener ? mqDesktop.addEventListener.bind(mqDesktop, "change")
     : mqDesktop.addListener.bind(mqDesktop))(e => { if(e.matches) closeDrawer(); });
+
+  const footerFbWrap = document.getElementById("footer-fb-wrap");
+  const footerFb = document.getElementById("footer-fb");
+  const initFbUrl = typeof SITE !== "undefined" && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
+  if(footerFbWrap && footerFb){
+    if(initFbUrl) footerFb.href = initFbUrl;
+    else footerFbWrap.remove();
+  }
 
   const initHash = normalizeHash(location.hash);
   if(!isSearchHash(initHash)) prevHash = initHash;
