@@ -86,6 +86,11 @@
   function joinLines(arr){ return (arr||[]).join("\n").replace(/\u000B/g, "\n"); }
   function safeDecode(s){ try { return decodeURIComponent(s); } catch(_){ return s; } }
   function isSearchHash(h){ return (h||"").startsWith("#/search/"); }
+  function normalizeHash(h){
+    if(!h) return "#/";
+    if(/^#(group|member|search)\//.test(h)) return "#/" + h.slice(1);
+    return h;
+  }
   function scrollTop(){ window.scrollTo({top:0, left:0, behavior:"instant"}); }
   /* photos may be a filename (images/…) or an inline data: URL from the editor */
   /* 只認 data:image/... —— 內嵌照片是合法用法,但 data:text/html 之類的值會被塞進
@@ -294,7 +299,7 @@
   /* 記住每個頁面離開時的捲動位置：按上一頁/下一頁回來時還原原位，
      點站內連結前進則清掉目的地的紀錄、從頁首開始。 */
   const scrollMem = new Map();
-  let curHash = location.hash || "#/";
+  let curHash = normalizeHash(location.hash);
   window.addEventListener("scroll", () => { scrollMem.set(curHash, window.scrollY); }, {passive:true});
   document.addEventListener("click", e => {
     const a = e.target.closest && e.target.closest('a[href^="#/"]');
@@ -302,7 +307,11 @@
   });
 
   function render(){
-    const hash = location.hash || "#/";
+    const rawHash = location.hash || "#/";
+    const hash = normalizeHash(rawHash);
+    if(hash !== rawHash){
+      try{ history.replaceState(null, "", hash); }catch(_){}
+    }
     curHash = hash;
     if(isSearchHash(hash) && safeDecode(hash.slice(9)).trim()){
       const q = safeDecode(hash.slice(9));
@@ -836,7 +845,7 @@
   /* ---------- navigation wiring ---------- */
   window.addEventListener("hashchange", () => {
     cancelAnimationFrame(searchRaf);
-    const hash = location.hash || "#/";
+    const hash = normalizeHash(location.hash);
     if(!isSearchHash(hash)) prevHash = hash;
     closeDrawer();
     render();
@@ -884,7 +893,8 @@
   (mqDesktop.addEventListener ? mqDesktop.addEventListener.bind(mqDesktop, "change")
     : mqDesktop.addListener.bind(mqDesktop))(e => { if(e.matches) closeDrawer(); });
 
-  if(!isSearchHash(location.hash)) prevHash = location.hash || "#/";
+  const initHash = normalizeHash(location.hash);
+  if(!isSearchHash(initHash)) prevHash = initHash;
   render();
 
   window.addEventListener("groups-updated", () => {

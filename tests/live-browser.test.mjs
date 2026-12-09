@@ -240,6 +240,34 @@ try {
     await ctx.close();
   }
 
+  /* ── Part 3：無斜線短路由（#group/、#member/、#search/）容錯與正規化 ── */
+  {
+    const ctx = await browser.newContext({ viewport:{ width:1280, height:900 } });
+    const errors = [];
+    await ctx.route("**/*", route =>
+      new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+    const page = await ctx.newPage();
+    page.on("pageerror", e => errors.push(e.message));
+
+    const firstGroup = BASE_GROUPS[0];
+    const firstMember = firstGroup.members[0];
+
+    await page.goto(base + "/index.html?noad#group/" + encodeURIComponent(firstGroup.id));
+    await page.waitForFunction(nm => (document.getElementById("app")?.textContent || "").includes(nm), firstGroup.name);
+    ok(new URL(page.url()).hash === "#/group/" + encodeURIComponent(firstGroup.id), "無斜線 #group/<id> 正確導向並正規化");
+
+    await page.goto(base + "/index.html?noad#member/" + encodeURIComponent(firstMember.id));
+    await page.waitForFunction(nm => (document.querySelector(".detail-name")?.textContent || "").includes(nm), firstMember.name);
+    ok(new URL(page.url()).hash === "#/member/" + encodeURIComponent(firstMember.id), "無斜線 #member/<id> 正確導向並正規化");
+
+    await page.goto(base + "/index.html?noad#search/" + encodeURIComponent(firstMember.name));
+    await page.waitForFunction(nm => (document.getElementById("app")?.textContent || "").includes(nm), firstMember.name);
+    ok(new URL(page.url()).hash.startsWith("#/search/"), "無斜線 #search/<詞> 正確導向並正規化");
+
+    ok(errors.length === 0, "無斜線短路由無頁面錯誤：" + errors.join(" | "));
+    await ctx.close();
+  }
+
   console.log(`live-browser: PASS (${passed} 項)`);
 } finally {
   await browser.close();
