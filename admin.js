@@ -2701,6 +2701,7 @@
         '<a class="dtool" href="groups.html" target="_blank" rel="noopener">📋 產業小組表</a>' +
         '<a class="dtool" href="visitor.html" target="_blank" rel="noopener">🤝 來賓報名頁</a>' +
         '<a class="dtool" href="roster.csv" target="_blank" rel="noopener">📄 名冊 CSV</a>';
+      if(SITE.FACEBOOK_URL && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL).trim())) h += '<a class="dtool" href="' + esc(String(SITE.FACEBOOK_URL).trim()) + '" target="_blank" rel="noopener noreferrer">📘 分會 Facebook</a>';
       if(SITE.VISITOR_FORM_URL) h += '<a class="dtool" href="' + esc(SITE.VISITOR_FORM_URL) + '" target="_blank" rel="noopener">📝 來賓報名表單</a>';
       // 新夥伴自填表單:把網址發給新夥伴,他填完就會出現在上方待認領區
       if(SITE.MEMBER_FORM_URL) h += '<a class="dtool" href="' + esc(SITE.MEMBER_FORM_URL) + '" target="_blank" rel="noopener">🙋 新夥伴填寫表單</a>';

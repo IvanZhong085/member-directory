@@ -47,12 +47,13 @@ const jsonLd = o => JSON.stringify(o).replace(/</g, "\\u003c");
 const day = s => { const d = new Date(clean(s)); return isNaN(d) ? "" : d.toISOString().slice(0, 10); };
 const maxDay = days => days.filter(Boolean).sort().pop() || "";
 
-/* 分會所在地與別名(選填)。AREA 例如「雲林」:填了才會出現在標題、描述與結構化資料。
+/* 分會所在地、別名與社群網址(選填)。AREA 例如「雲林」:填了才會出現在標題、描述與結構化資料。
    ORG_ALIASES 是大家可能用來搜分會的其他寫法(例如「BNI 雲榮鑽石分會」)。 */
-let AREA, ALIASES, ORG_FULL, GA4_ID;
-function setSeoConfig({ AREA: area = "", ORG_ALIASES: aliases = [], GA4_ID: ga4 = "" } = {}){
+let AREA, ALIASES, ORG_FULL, GA4_ID, FB_URL;
+function setSeoConfig({ AREA: area = "", ORG_ALIASES: aliases = [], GA4_ID: ga4 = "", FACEBOOK_URL: fb = "" } = {}){
   AREA = oneLine(area);
   GA4_ID = /^G-[A-Z0-9]{4,20}$/.test(ga4 || "") ? ga4 : "";
+  FB_URL = /^https?:\/\/\S+$/.test(oneLine(fb)) ? oneLine(fb) : "";
   ALIASES = (Array.isArray(aliases) ? aliases : []).map(oneLine).filter(Boolean);
   ORG_FULL = AREA ? `${AREA}・${ORG}` : ORG;          // 標題、描述裡的分會寫法
 }
@@ -78,6 +79,7 @@ function siteNodes(){
   const org = { "@type": "Organization", "@id": ORG_ID, "name": ORG, "url": SITE_BASE };
   if(ALIASES.length) org.alternateName = ALIASES;
   if(AREA) org.areaServed = { "@type": "AdministrativeArea", "name": AREA };
+  if(FB_URL) org.sameAs = [FB_URL];
   const site = { "@type": "WebSite", "@id": WEBSITE_ID, "url": SITE_BASE, "name": ORG + "會員名錄", "inLanguage": "zh-Hant-TW", "publisher": { "@id": ORG_ID } };
   return [org, site];
 }
@@ -173,7 +175,7 @@ ${gaTag(icon)}${extra}</head>`;
 
 /* up = 回到網站根目錄的相對路徑("../" 或 "../../"),m = 回到 m/ 的相對路徑 */
 const topBar = up => `<header class="top"><a href="${up}index.html">${esc(ORG)}<small>MEMBER DIRECTORY</small></a></header>`;
-const foot = (up, m) => `<footer>${esc(ALIASES[0] || ORG)}會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a></footer>`;
+const foot = (up, m) => `<footer>${esc(ALIASES[0] || ORG)}會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a>${FB_URL ? ` · <a href="${esc(FB_URL)}" target="_blank" rel="noopener noreferrer">Facebook 粉專</a>` : ""}</footer>`;
 
 function section(label, items){
   if(!items.length) return "";

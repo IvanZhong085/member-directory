@@ -745,6 +745,8 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
 .hero-pill-visitor:hover{background:var(--red-50); border-color:var(--red);}
 .hero-pill-pack{background:var(--red-50); color:var(--red); border:1.5px solid var(--red-100);}
 .hero-pill-pack:hover{background:var(--red); color:#fff; border-color:var(--red);}
+.hero-pill-fb{background:#fff; color:#1456B8; border:1.5px solid #CFE0FA; box-shadow:var(--shadow-sm);}
+.hero-pill-fb:hover{background:#1877F2; color:#fff; border-color:#1877F2;}
 
 .match-radar{
   margin-top:20px; padding:14px 18px;

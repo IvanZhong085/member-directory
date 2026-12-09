@@ -247,7 +247,7 @@
   <section class="sec">
     <h2 class="sec-title">產業組成</h2>
     <div class="groups" id="groups"></div>
-    <p class="g-note">點任一組可看完整成員介紹,或直接逛 <a href="./">會員名錄</a>、看 <a href="groups.html">產業小組總表</a>(含招募中席次)。</p>
+    <p class="g-note">點任一組可看完整成員介紹,或直接逛 <a href="./">會員名錄</a>、看 <a href="groups.html">產業小組總表</a>(含招募中席次)<span id="v-fb-note-wrap">、逛 <a id="v-fb-note" href="https://www.facebook.com/profile.php?id=100076164792526" target="_blank" rel="noopener noreferrer">分會 Facebook 粉專</a>看例會日常</span>。</p>
   </section>
 
   <div class="cta-box" id="cta">
@@ -274,12 +274,12 @@
 </main>
 
 <footer class="foot">
-  <p><a href="./">雲榮鑽石分會・會員名錄</a></p>
+  <p><a href="./">雲榮鑽石分會・會員名錄</a><span id="v-fb-foot-wrap"> · <a id="v-fb-foot" href="https://www.facebook.com/profile.php?id=100076164792526" target="_blank" rel="noopener noreferrer">Facebook 粉專</a></span></p>
   <p>本頁由名錄網站自動產生,產業組成即時同步。</p>
   <div class="share-row"><button id="btn-share" type="button">🔗 複製本頁連結,邀請朋友</button></div>
 </footer>
 
-<script src="site-config.js?v=11"></script>
+<script src="site-config.js?v=12"></script>
 <script src="analytics.js?v=1" defer></script>
 <script src="data.js?v=9ecee756"></script>
 <script src="data-fresh.js?v=2"></script>
@@ -295,6 +295,13 @@
     meetTime: "每週四 06:30–09:00",
     meetPlace: "Zoom 線上會議",
   };
+  var fbUrl = /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
+  [["v-fb-note-wrap", "v-fb-note"], ["v-fb-foot-wrap", "v-fb-foot"]].forEach(function(ids){
+    var w = document.getElementById(ids[0]), a = document.getElementById(ids[1]);
+    if(!w || !a) return;
+    if(fbUrl) a.href = fbUrl;
+    else w.parentNode.removeChild(w);
+  });
 
   function esc(s){ return (s||"").replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 

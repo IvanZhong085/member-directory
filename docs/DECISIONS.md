@@ -201,5 +201,6 @@
   - **搜尋分層「商務對接雷達」**（`index.html`、`app.js?v=14`、`styles.css?v=9`）：將索引拆為 `_directFields`（服務／我有／營業項目／公司／口號／專業／姓名／組別）與 `_targetFields`（適合引薦對象／我要），搜尋頁依「提供相關專業／服務」「正在找相關客戶／合作對象」「招募中席次」三層顯示，每張卡自動亮顯第一條命中片段；首頁新增動態計數對接標籤、明確「我是來賓・報名參訪」入口與「再抽一包從缺專業」按鈕（`popup-ad.js?v=8` 匯出 `window.openPopupAd`，只在手動點擊時開啟，不影響自動關閉／零 DOM 不變式）。
   - **總圖無侵入式點擊**（`groups-view.js?v=3`、`groups.html`）：僅於成員列／招募席位／組標頭加上 `data-mid`/`data-gid`/`data-seat` 屬性，hover 與游標規則限定在 `@media screen` 的 `.sheet:not(.exporting)`，搭配 `#grid` 單一委派點擊監聽，維持 JPG 匯出、列印與溢出量測零變化。
   - **跨分會一鍵引薦＋來賓脈絡回傳**（`app.js?v=14`、`tools/build-member-pages.mjs`、`visitor.html`）：站內個人頁提供 `#share-intro` 複製引薦訊息、`m/` 靜態頁提供純連結 `LINE 轉傳／請人引薦`（零額外 JS）；`visitor.html` 不增加新表單欄位、不需重部署 Worker，將 `?m=`/`?g=`/`?q=` 脈絡自動併入既有的 `referrer`（引薦／備註）欄位送出，同時保留純手工填入的引薦人名字來決定成功頁步驟三文案。
+  - **分會 Facebook 粉絲專頁單一來源**（`site-config.js` `FACEBOOK_URL`）：集中寫在 `site-config.js`，首頁 Hero 快捷鈕與頁尾、來賓頁說明與頁尾、聚光燈產生器頂欄、後台儀表板快捷列、`m/` 靜態頁頁尾全部同步讀取（留空自動隱藏，且不塞進左側分組欄以免擠爆 720p/768p 筆電高度）；同時寫入首頁與 `m/` 的 Schema.org `Organization.sameAs`，讓搜尋引擎把分會網站與官方 Facebook 粉專關聯起來。
 - **刻意不做**：不強制把開卡包改回 `daily`（保留 Ivan 重視的開箱吸引力）；不為來賓頁新增 Worker 欄位以維持零後端部署摩擦；不在 `groups-view.js` 裡把文字包成 `<a>`（避免影響總圖文字排版與列印底線）。
 
