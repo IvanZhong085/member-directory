@@ -1229,6 +1229,7 @@
             <button class="btn btn-sm" data-act="photo">更換照片</button>
             <button class="btn btn-sm btn-danger" data-act="rmphoto" ${m.image?"":"disabled"}>移除</button>
           </div>
+          ${m.image ? `<button class="btn btn-sm mem-dl-btn" data-act="dlphoto" type="button" title="下載 ${esc(AdminLogic.photoDownloadName(m, "jpg"))}">⬇ 下載照片 JPG</button>` : ""}
           <input type="file" accept="image/*" data-act="file" hidden>
         </div>
         <div class="mem-fields">
@@ -1434,6 +1435,7 @@
       const hit = findTarget(btn);
       if(!hit) return;
       if(act === "photo"){ const fi = hit.card.querySelector('[data-act="file"]'); if(fi) fi.click(); }
+      else if(act === "dlphoto"){ downloadMemberPhoto(hit.m); }
       else if(act === "rmphoto"){
         if(!hit.m.image) return;
         pushUndo(); hit.m.image = ""; touch(hit.m); replaceMemberCard(hit.g, hit.m); saveDraft();
@@ -1455,6 +1457,53 @@
       }
       else if(act === "updlink"){ copyMemberUpdateLink(hit.g, hit.m); }
     });
+  }
+
+  async function downloadMemberPhoto(m){
+    if(!m || !m.image) return;
+    const src = imgSrc(m.image);
+    const filename = AdminLogic.photoDownloadName(m, "jpg");
+    try{
+      const res = await fetch(src);
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const blob = await res.blob();
+      let outBlob = blob;
+      if(blob.type && blob.type !== "image/jpeg"){
+        const tmpUrl = URL.createObjectURL(blob);
+        try{
+          const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = reject;
+            el.src = tmpUrl;
+          });
+          const cv = document.createElement("canvas");
+          cv.width = img.naturalWidth || img.width;
+          cv.height = img.naturalHeight || img.height;
+          const cx = cv.getContext("2d");
+          cx.fillStyle = "#ffffff";
+          cx.fillRect(0, 0, cv.width, cv.height);
+          cx.drawImage(img, 0, 0);
+          outBlob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.95)) || blob;
+        }finally{
+          URL.revokeObjectURL(tmpUrl);
+        }
+      }
+      const objUrl = URL.createObjectURL(outBlob);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 4000);
+      toast("已下載：" + filename);
+    }catch(_){
+      const a = document.createElement("a");
+      a.href = src;
+      a.download = filename;
+      a.target = "_blank";
+      a.rel = "noopener";
+      document.body.appendChild(a); a.click(); a.remove();
+    }
   }
 
   /* ---------- 夥伴資料更新表單的連結 ----------

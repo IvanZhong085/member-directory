@@ -1491,5 +1491,17 @@ hr("㉔ 回收區:後台對每個錯誤碼都有專屬說明");
   chk("沒有 caps.recycle 就不記錄", /workerCaps\.recycle === true \? deletedMembersOf\(payload\) : \[\]/.test(asrc));
 }
 
+hr("㉕ 夥伴照片下載檔名:photoDownloadName（姓名_專業別.jpg）");
+{
+  chk("一般姓名與專業別 → 姓名_專業別.jpg",
+      L.photoDownloadName({ name:"鍾宇軒", title:"冷凍蔬果加工" }) === "鍾宇軒_冷凍蔬果加工.jpg");
+  chk("專業別含斜線、冒號、換行或垂直定位字元會清成單一空白",
+      L.photoDownloadName({ name:"王小明", title:"水電/冷氣:維修\u000B工程\n設計" }, "jpg") === "王小明_水電 冷氣 維修 工程 設計.jpg");
+  chk("沒有填專業別 → 只留姓名.jpg（不留尾端底線）",
+      L.photoDownloadName({ name:"陳一", title:"  " }) === "陳一.jpg");
+  chk("姓名與專業別皆空 → member.jpg",
+      L.photoDownloadName({}) === "member.jpg");
+}
+
 console.log(`\n${fail===0 ? "✅ 全數通過" : "❌ 有失敗"}:${pass} 通過 / ${fail} 失敗\n`);
 process.exit(fail === 0 ? 0 : 1);

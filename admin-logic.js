@@ -940,6 +940,21 @@ var AdminLogic = (function(){
     return out;
   }
 
+  /* 夥伴照片下載檔名:「姓名_專業別.jpg」,清掉作業系統不允許的檔名字元與換行 */
+  function cleanDownloadPart(s){
+    return String(s == null ? "" : s)
+      .replace(/\u000B/g, " ")
+      .replace(/[\u0000-\u001F\u007F\\/:*?"<>|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  function photoDownloadName(m, ext){
+    const name = cleanDownloadPart(m && m.name) || "member";
+    const title = cleanDownloadPart(m && m.title);
+    const e = cleanDownloadPart(ext).replace(/^\.+/, "") || "jpg";
+    return (title ? name + "_" + title : name) + "." + e;
+  }
+
   return { computeConflicts, computeRenameRemovals, isPrimaryTab, pendingNotice, makeSingleFlight,
            FIELD_LABELS, PHOTO_LABELS, UPDATE_FIELD_ORDER, UPDATE_PHOTO_FIELDS, UPDATE_PRODUCTS_MAX,
            LIST_FIELDS, UPDATE_LATE_MS, UPDATE_HASH_EMPTY, fieldLabel,
@@ -948,6 +963,6 @@ var AdminLogic = (function(){
            updateTimeText, updateMonthDay, updateWaitDays,
            memberUpdateHeader, memberUpdateRows, memberUpdatePhotos, memberUpdateExtras, memberUpdateNotice,
            groupMemberUpdates, findMembersByName, memberUpdateCopyText, overwrittenMemberUpdates,
-           stableJson, sameJson, mergeGroupThreeWay, removedMembers };
+           stableJson, sameJson, mergeGroupThreeWay, removedMembers, photoDownloadName };
 })();
 if(typeof module !== "undefined" && module.exports) module.exports = AdminLogic;
