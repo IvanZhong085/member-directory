@@ -1,1 +1,48 @@
-[]
+[
+  {
+    "pid": "p_mxl2c1vn5mz8",
+    "at": "2026-12-12T23:45:38.435Z",
+    "name": "盧勝南",
+    "title": "太陽光電規劃建置",
+    "company": "東皇能源有限公司",
+    "services": [
+      "太陽光電規劃建置與維運"
+    ],
+    "targets": [
+      "工廠企業主"
+    ],
+    "have": [],
+    "want": [],
+    "tagline": [
+      "太陽公公當長工，累積財富很輕鬆"
+    ],
+    "business_items": "",
+    "website": "",
+    "image": "",
+    "card": "",
+    "products": [],
+    "photoRefs": {
+      "image": {
+        "key": "pending/p_mxl2c1vn5mz8/image-a6dc5cb27491dbf1.jpg",
+        "mime": "image/jpeg",
+        "bytes": 107949,
+        "sha256": "a6dc5cb27491dbf1b386fb5c6ea34d43f516051d3c851b6c650c212629a91983"
+      },
+      "card": {
+        "key": "pending/p_mxl2c1vn5mz8/card-13b78f7784a0e15b.jpg",
+        "mime": "image/jpeg",
+        "bytes": 44710,
+        "sha256": "13b78f7784a0e15be7a075ab99990902c53a3aae4e89d59239a693b06d63dca6"
+      },
+      "products": [
+        {
+          "key": "pending/p_mxl2c1vn5mz8/product-0-fc79e92a7064071d.jpg",
+          "mime": "image/jpeg",
+          "bytes": 119569,
+          "sha256": "fc79e92a7064071d15b65c8e772e0c7383783b746d8464b586e664c280ed6adc"
+        }
+      ]
+    },
+    "photoWarnings": []
+  }
+]
