@@ -1,16 +1,16 @@
 {
   "dataVersion": "a846cb03",
-  "layout": "internal-six-per-page-v3",
-  "renderedAt": "2026-12-14T14:13:51.130Z",
+  "layout": "internal-six-per-page-v4",
+  "renderedAt": "2026-12-14T15:14:24.014Z",
   "image": "groups.jpg",
-  "width": 2248,
-  "height": 1264,
+  "width": 4496,
+  "height": 2528,
   "groups": 12,
   "images": [
     {
       "image": "groups.jpg",
-      "width": 2248,
-      "height": 1264,
+      "width": 4496,
+      "height": 2528,
       "groups": 6,
       "groupCodes": [
         "A1",
@@ -23,8 +23,8 @@
     },
     {
       "image": "groups-2.jpg",
-      "width": 2248,
-      "height": 1264,
+      "width": 4496,
+      "height": 2528,
       "groups": 6,
       "groupCodes": [
         "D2",
