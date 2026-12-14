@@ -69,21 +69,24 @@ try {
     });
     assert.deepEqual(issues, [], label);
   }
-  async function download(label) {
+  async function download(label, format = "jpg", expected = [5120, 2880]) {
     const waiting = page.waitForEvent("download");
-    await page.locator("#btn-jpg").click();
+    await page.locator("#btn-" + format).click();
     const file = await waiting;
-    await file.saveAs(join(out, label + ".jpg"));
+    const path = join(out, label + "." + format);
+    await file.saveAs(path);
     assert.equal(await file.failure(), null);
-    assert.match(file.suggestedFilename(), label.startsWith("internal") ? /_產業小組表_第[12]張\.jpg$/ : /_對外產業小組圖\.jpg$/);
-    const bytes = (await readFile(join(out, label + ".jpg"))).toString("base64");
+    const suffix = label.startsWith("internal") ? "_產業小組表_第" + await page.locator("#internal-page-select").inputValue() + "張" : "_對外產業小組圖";
+    assert.ok(file.suggestedFilename().endsWith(suffix + "." + format));
+    const bytes = await readFile(path);
+    assert.equal(bytes.readUInt16BE(0), format === "png" ? 0x8950 : 0xffd8);
     const dimensions = await page.evaluate(data => new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve([image.naturalWidth, image.naturalHeight]);
       image.onerror = reject;
-      image.src = "data:image/jpeg;base64," + data;
-    }), bytes);
-    assert.deepEqual(dimensions, [3508, 1973], "桌面與手機都須匯出 300dpi 橫式海報");
+      image.src = data;
+    }), "data:image/" + (format === "png" ? "png" : "jpeg") + ";base64," + bytes.toString("base64"));
+    assert.deepEqual(dimensions, expected, "桌面與手機都須匯出高畫質橫式海報");
     return file;
   }
 
@@ -99,7 +102,10 @@ try {
   assert.equal(await page.locator(".company").count(), 0);
   const internalRows = await page.locator("#grid").innerHTML();
   await fits("內部第一張不可溢出");
+  assert.deepEqual(await page.evaluate(() => [".g-h", "li.leader .n", "li:not(.leader) .n", "li:not(.leader):not(.recruit) .t", ".recruit .t"]
+    .map(selector => getComputedStyle(document.querySelector(selector)).fontWeight)), ["700", "700", "500", "400", "500"]);
   await download("internal-1");
+  await download("internal-1", "png");
   await page.locator(".sheet").screenshot({path:join(out,"internal-1-desktop.png")});
   await page.locator("#mast-title").fill("自訂內部標題");
   await page.locator("#sheet-date").fill("2026 /11/23");
@@ -130,6 +136,17 @@ try {
   await page.setViewportSize({width:390,height:844});
   await fits("內部手機版不可溢出");
   await download("internal-2-mobile");
+  await download("internal-2-mobile", "png");
+  // 模擬手機第一次編碼失敗，保留原檔格式、頁次與舊版解析度。
+  await page.evaluate(() => {
+    const original = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function(callback) {
+      HTMLCanvasElement.prototype.toBlob = original;
+      callback(null);
+    };
+  });
+  await download("internal-2-retry", "png", [3508, 1973]);
+  assert.equal(await page.locator("#btn-png").isEnabled(), true);
   assert.ok(await page.locator(".sheet").evaluate(el=>el.getBoundingClientRect().width<=390));
   await page.setViewportSize({width:1400,height:950});
   await page.locator("#internal-page-select").selectOption("1");
@@ -146,6 +163,7 @@ try {
   await fits("對外桌面版不可溢出");
   await page.locator(".sheet").screenshot({ path: join(out, "public-desktop.png") });
   await download("public");
+  await download("public", "png");
   const background = (await readFile(join(root, "group-sheet-bg.svg"))).toString("base64");
   const preview = await page.evaluate(background => {
     const sheet = document.querySelector(".sheet").cloneNode(true);

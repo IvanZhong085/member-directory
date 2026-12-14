@@ -27,7 +27,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = process.env.GROUPS_ARTIFACT_DIR ? resolve(process.env.GROUPS_ARTIFACT_DIR) : ROOT;
 const BASE_URL = (process.env.BASE_URL || "http://127.0.0.1:8000/").replace(/\/?$/, "/");
 const FORCE = process.env.FORCE === "1";
-const LAYOUT = "internal-six-per-page-v3";
+const LAYOUT = "internal-six-per-page-v4";
 const OUT_META = "groups.json";
 const imageName = index => index === 0 ? "groups.jpg" : `groups-${index + 1}.jpg`;
 
@@ -55,7 +55,8 @@ if (!FORCE && existsSync(metaPath)) {
 mkdirSync(OUTPUT, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 2 });
+  // 保持原版面，用四倍像素直接排字，避免外部系統放大低解析度 JPG。
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 4 });
   await page.goto(`${BASE_URL}groups.html?v=${encodeURIComponent(dataVersion)}`, { waitUntil: "networkidle" });
   await page.waitForFunction(() => document.getElementById("public-status")?.dataset.state === "ready");
   await page.evaluate(() => document.fonts.ready);
@@ -67,6 +68,7 @@ try {
   const images = [];
   for (const [index, value] of options.entries()) {
     await page.locator("#internal-page-select").selectOption(value);
+    await page.evaluate(() => document.fonts.ready);
     // 使用網頁的匯出版面,避免桌面預覽的 zoom 影響圖片尺寸。
     await page.evaluate(() => {
       document.querySelector(".sheet").classList.add("exporting");
@@ -92,7 +94,7 @@ try {
     const box = await sheet.boundingBox();
     assert.ok(box && box.width > 0 && box.height > 0, "找不到可見的 .sheet 區塊。");
     const name = imageName(index);
-    const bytes = await sheet.screenshot({ path: join(OUTPUT, name), type: "jpeg", quality: 88 });
+    const bytes = await sheet.screenshot({ path: join(OUTPUT, name), type: "jpeg", quality: 97 });
     // Element screenshots round their clip to physical pixels; report the actual JPEG dimensions.
     const dimensions = await page.evaluate(async base64 => {
       const image = new Image();

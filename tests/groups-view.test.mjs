@@ -37,7 +37,7 @@ assert.deepEqual(pages.flat(),real,'internal pages must preserve source order wi
 assert.deepEqual(view.internalPages([]),[]);
 assert.deepEqual(view.internalPages(real.slice(0,7)).map(p=>p.length),[6,1]);
 const generated=readFileSync(new URL('../data/_public-profiles.json',import.meta.url),'utf8');
-assert.equal(generated,serializePublicProfiles(real),'public projection must exactly follow the master');
+assert.equal(generated.replace(/\r\n/g,'\n'),serializePublicProfiles(real),'public projection must exactly follow the master');
 for(const row of Object.values(JSON.parse(generated)))assert.deepEqual(Object.keys(row),['name','company','position']);
 assert.equal((view.renderGroups(real,'public').match(/class="n"/g)||[]).length,real.flatMap(g=>g.members).length);
 console.log('groups-view: PASS (master source, stale sidecar ignored, blank roles, escaping, original mode, build preservation, public whitelist)');

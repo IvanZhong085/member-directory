@@ -81,8 +81,16 @@ export async function renderPublicGroups(options = {}) {
         image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
         image.onerror = reject; image.src = src;
       }), src);
-      assert.equal(dimensions.width, 1170);
-      assert.ok(Math.abs(dimensions.height - metrics.cssHeight * 3) <= 1, "畫布必須跟著完整內容增加高度");
+      assert.equal(dimensions.width, 1560);
+      assert.ok(Math.abs(dimensions.height - metrics.cssHeight * 4) <= 1, "畫布必須跟著完整內容增加高度");
+      if (group === selected[0]) {
+        const [png] = await Promise.all([page.waitForEvent("download"), page.locator("#btn-png").click()]);
+        assert.ok(png.suggestedFilename().endsWith(`_${group.code}_對外產業小組大字圖.png`));
+        const data = await readFile(await png.path());
+        assert.equal(data.toString("ascii", 1, 4), "PNG");
+        assert.equal(data.readUInt32BE(16), dimensions.width);
+        assert.equal(data.readUInt32BE(20), dimensions.height);
+      }
       // 每組都在常見手機寬度檢查實際 DOM；換行不能裁字或縮字。
       for (const width of [360, 390, 430]) {
         await page.setViewportSize({ width, height: 844 });
