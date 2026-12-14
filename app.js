@@ -45,6 +45,9 @@
   const byId = new Map();
   const memberById = new Map();
   const memberIndex = [];
+  // 用可見組別代碼選夥伴，不依賴小組排序、姓名或介紹裡有哪些關鍵字。
+  const foodCodes = new Set(["A1", "A2", "B1", "B2"]);
+  const foodGroups = [];
   const viewCache = new Map();
   let TOTAL_MEMBERS = 0;
   /* 招募席次索引:搜尋時連「哪一組正在找這個專業」一起找出來,
@@ -54,10 +57,12 @@
     byId.clear();
     memberById.clear();
     memberIndex.length = 0;
+    foodGroups.length = 0;
     seatIndex.length = 0;
     viewCache.clear();
     GROUPS.forEach(g => {
       byId.set(g.id, g);
+      if(foodCodes.has(g.code) && g.members.length) foodGroups.push(g);
       g._seats = recruitList(g);
       const leaderName = (g.leader || "").trim();
       g._leader = leaderName ? (g.members.find(m => (m.name || "").trim() === leaderName) || null) : null;
@@ -359,6 +364,13 @@
       searchClear.hidden = !q;
       renderSearch(q);
       setActiveGroup(null);
+    } else if(hash === "#/food" || hash.startsWith("#/food/")){
+      syncSearchCleared();
+      const code = safeDecode(hash.slice(7)).toUpperCase();
+      const group = foodGroups.find(g => g.code === code);
+      if(code && !group) renderNotFound("找不到這個食品餐飲分組");
+      else renderFoodPartners(group);
+      setActiveGroup(group ? group.id : null);
     } else if(hash.startsWith("#/group/")){
       syncSearchCleared();
       const gid = safeDecode(hash.slice(8));
@@ -396,6 +408,7 @@
     const canDrawPack = typeof SITE !== "undefined" && SITE.POPUP_AD && SITE.POPUP_AD.enabled && SITE.POPUP_AD.mode === "draw";
     const fbUrl = typeof SITE !== "undefined" && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
     const radarKeywords = ["餐飲", "團購", "企業", "工廠", "食品", "行銷", "裝潢"];
+    const foodCount = foodGroups.reduce((n, g) => n + g.members.length, 0);
     const radarItems = radarKeywords.map(kw => {
       const k = kw.toLowerCase();
       const cnt = memberIndex.filter(m => m._haystack.includes(k)).length + seatIndex.filter(s => s.key.includes(k)).length;
@@ -444,10 +457,13 @@
           <div class="stat"><div class="stat-num">${TOTAL_MEMBERS}</div><div class="stat-label">位成員</div></div>
           ${siteViews === "failed" ? "" : `<div class="stat" id="stat-views"><div class="stat-num">${typeof siteViews === "number" ? fmtNum(siteViews) : "…"}</div><div class="stat-label">累計瀏覽</div></div>`}
         </div>
-        ${radarItems.length ? `
-        <section class="match-radar anim" style="--i:4" aria-label="熱門商務對接關鍵字">
+        ${radarItems.length || foodCount ? `
+        <section class="match-radar anim" style="--i:4" aria-label="商務對接">
           <div class="radar-label">${I.target}<span>想找合作夥伴或潛在客戶？點一下看誰能對接：</span></div>
-          <div class="radar-chips">${radarItems.map(r => `<a class="radar-chip" href="#/search/${encodeURIComponent(r.kw)}">${esc(r.kw)}<span class="radar-n">${r.cnt}</span></a>`).join("")}</div>
+          <div class="radar-chips">
+            ${radarItems.map(r => `<a class="radar-chip" href="#/search/${encodeURIComponent(r.kw)}">${esc(r.kw)}<span class="radar-n">${r.cnt}</span></a>`).join("")}
+            ${foodCount ? `<a class="radar-chip radar-food" href="#/food">食品餐飲夥伴<span class="radar-n">${foodCount}</span></a>` : ""}
+          </div>
         </section>` : ""}
       </section>
       <div class="section-head">
@@ -802,6 +818,27 @@
 
     const vcardBtn = document.getElementById("share-vcard");
     if(vcardBtn) vcardBtn.addEventListener("click", () => ShareTools.downloadVCard(m));
+  }
+
+  function renderFoodPartners(selected){
+    if(!foodGroups.length) return renderNotFound("目前沒有食品餐飲夥伴");
+    const all = foodGroups.flatMap(g => g.members);
+    const members = selected ? selected.members : all;
+    const filter = (g) => {
+      const label = g ? esc(g.code + " " + g.name) : "全部";
+      return `<a class="radar-chip" href="#/food${g ? "/" + g.code : ""}"${g === selected ? ' aria-current="page"' : ""}>${label}<span class="radar-n">${g ? g.members.length : all.length}</span></a>`;
+    };
+    const title = "食品餐飲夥伴";
+    if(liveRegion) liveRegion.textContent = `${title}，${selected ? selected.name : "全部"} ${members.length} 位`;
+    app.innerHTML = `
+      <div class="result-head">
+        <nav class="breadcrumb" aria-label="路徑"><a href="#/">總覽</a>${I.chevR}<span class="current">商務對接</span></nav>
+        <h1 class="result-title">${title} <span class="section-count">${members.length} 位</span></h1>
+        <nav class="radar-chips food-filters" aria-label="選擇食品餐飲分組">${filter()}${foodGroups.map(filter).join("")}</nav>
+      </div>
+      <div class="grid-members">${members.map((m, i) =>
+        memberCardHTML(m, i, true, true, matchReasonHTML(m._targetFields, "", true))
+      ).join("")}</div>`;
   }
 
   function renderSearch(q){
