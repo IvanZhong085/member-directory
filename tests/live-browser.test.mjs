@@ -319,18 +319,33 @@ try {
     ok((await page.locator(".hero-pill-fb").getAttribute("href") || "").includes("facebook.com"), "首頁顯示分會 Facebook 粉專按鈕");
     ok((await page.locator("#footer-fb").getAttribute("href") || "").includes("facebook.com"), "頁尾顯示分會 Facebook 粉專連結");
     ok((await page.locator(".match-radar .radar-chip").count()) >= 3, "首頁顯示熱門商務對接關鍵字標籤");
-    // 對接名單依組別納入全體夥伴，不能漏掉專業名稱沒寫「食品」或「餐飲」的人。
+    // 首頁直接從兩個關鍵字找齊四組夥伴，原來分享出去的名單連結仍能開啟。
     const foodGroups = BASE_GROUPS.filter(g => ["A1","A2","B1","B2"].includes(g.code) && g.members.length);
     const partners = foodGroups.flatMap(g => g.members);
+    const memberLinks = () => page.locator("#app .member-card").evaluateAll(nodes => nodes.map(a => a.getAttribute("href")));
+    const searchChip = word => page.locator(`.match-radar a[href="#/search/${encodeURIComponent(word)}"]`);
+    for (const word of ["餐飲", "食品"]) {
+      const chip = searchChip(word);
+      const count = Number(await chip.locator(".radar-n").textContent());
+      await chip.click();
+      await page.waitForSelector(".result-title .q");
+      const links = await memberLinks();
+      const unique = new Set(links);
+      ok(partners.every(m => unique.has("#/member/" + encodeURIComponent(m.id))), word + "包含四組全體夥伴");
+      assert.equal(links.length, unique.size);
+      assert.equal(count, links.length + await page.locator(".seat-card").count());
+      assert.ok((await page.locator(".search-nudge b").textContent()).includes(links.length + " 位"));
+      await page.goBack();
+      await chip.waitFor();
+    }
+    assert.equal(await page.locator('.match-radar a[href="#/food"]').count(), 0);
     const checkPartners = async expected => {
       await page.waitForSelector(".food-filters [aria-current=page]");
-      const links = await page.locator("#app .member-card").evaluateAll(nodes => nodes.map(a => a.getAttribute("href")));
+      const links = await memberLinks();
       assert.deepEqual(links, expected.map(m => "#/member/" + encodeURIComponent(m.id)));
       ok(links.length === new Set(links).size, "對接夥伴不重複且沒有招募席次");
     };
-    const foodLink = page.locator('.match-radar a[href="#/food"]');
-    assert.equal(await foodLink.locator(".radar-n").textContent(), String(partners.length));
-    await foodLink.click();
+    await page.goto(base + "/index.html?noad#/food");
     await checkPartners(partners);
     for (const group of foodGroups) {
       const filter = page.locator(`.food-filters a[href="#/food/${group.code}"]`);
@@ -345,27 +360,35 @@ try {
     await page.waitForSelector(".detail-card");
     await page.goBack();
     await checkPartners(partners);
-    // 以本機頁面的合成資料測試即時新增，並還原，避免影響後面的搜尋驗證。
+    await page.locator('.breadcrumb a[href="#/"]').click();
+    const foodCount = async () => Number(await searchChip("食品").locator(".radar-n").textContent());
+    const original = await foodCount();
+    await searchChip("食品").click();
+    await page.waitForSelector(".result-title .q");
+    // 新增的夥伴完全沒寫這兩個詞，仍應同步出現在搜尋及首頁數量中。
     const extra = { id: "food-test", name: "測試夥伴", title: "新專業" };
     await page.evaluate(({ code, extra }) => {
       GROUPS.find(g => g.code === code).members.push(extra);
       window.dispatchEvent(new Event("groups-updated"));
     }, { code: foodGroups.at(-1).code, extra });
-    await checkPartners([...partners, extra]);
-    await page.locator('.breadcrumb a[href="#/"]').click();
-    assert.equal(await foodLink.locator(".radar-n").textContent(), String(partners.length + 1));
+    assert.equal(await page.locator('.search-sec-related a[href="#/member/food-test"]').count(), 1);
+    await page.fill("#search-input", "食品加工");
+    await page.waitForFunction(() => document.querySelector(".result-title .q")?.textContent === "食品加工");
+    assert.equal(await page.locator(".search-sec-related").count(), 0);
+    await page.click("#search-clear");
+    assert.equal(await foodCount(), original + 1);
     await page.evaluate(code => {
       GROUPS.find(g => g.code === code).members.pop();
       window.dispatchEvent(new Event("groups-updated"));
     }, foodGroups.at(-1).code);
-    assert.equal(await foodLink.locator(".radar-n").textContent(), String(partners.length));
+    assert.equal(await foodCount(), original);
     await page.click('[data-act="open-pack"]');
     await page.waitForSelector("dialog.pad.pad-draw[open]");
     ok(true, "點擊「再抽一包從缺專業」可重新開啟開卡包對話框");
     await page.keyboard.press("Escape");
 
     // 2. 點擊「餐飲」驗證三層搜尋對接結果與高亮命中片段
-    await page.locator('.match-radar .radar-chip[href^="#/search/"]', { hasText: "餐飲" }).click();
+    await searchChip("餐飲").click();
     await page.waitForSelector(".search-sec-target .match-reason mark");
     ok((await page.locator(".search-sec").first().textContent()).includes("提供相關專業／服務"), "搜尋顯示提供相關專業／服務區");
     ok((await page.locator(".search-sec-target").textContent()).includes("正在找「餐飲」相關客戶或合作對象"), "搜尋區分出正在找這類客戶／合作對象的老闆");
