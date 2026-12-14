@@ -763,6 +763,9 @@ body.dir-collapsed .dir-item-visitor{padding-top:12px;}
   transition:background .15s, border-color .15s, color .15s, transform .15s;
 }
 .radar-chip:hover{background:var(--red-50); border-color:var(--red-200); color:var(--red-dark); transform:translateY(-1px);}
+.radar-food{color:var(--red-dark); background:var(--red-50); border-color:var(--red-200);}
+.food-filters{margin-top:14px;}
+.food-filters .radar-chip[aria-current="page"]{background:var(--red); color:#fff; border-color:var(--red);}
 .radar-n{
   font-size:11px; font-weight:800; font-variant-numeric:tabular-nums;
   padding:1px 7px; border-radius:999px; background:#fff; color:var(--red); border:1px solid var(--red-100);
