@@ -2407,6 +2407,34 @@ const GROUPS = [
         "dataIssue": true,
         "claimedFrom": "p_mxee3btpbmvm",
         "updatedAt": "2026-12-08T13:29:36.272Z"
+      },
+      {
+        "id": "g11_m_mxncqc7l1ipc",
+        "number": "",
+        "name": "盧勝南",
+        "title": "太陽光電規劃建置",
+        "services": [
+          "太陽光電規劃建置與維運"
+        ],
+        "targets": [
+          "工廠企業主"
+        ],
+        "have": [],
+        "want": [],
+        "tagline": [
+          "太陽公公當長工，累積財富很輕鬆"
+        ],
+        "image": "g11_m_mxncqc7l1ipc_x_a6dc5cb274.jpg",
+        "card": "g11_m_mxncqc7l1ipc_card_13b78f7784.jpg",
+        "products": [
+          "g11_m_mxncqc7l1ipc_p1_fc79e92a70.jpg"
+        ],
+        "company": "東皇能源有限公司",
+        "business_items": "",
+        "website": "",
+        "dataIssue": true,
+        "claimedFrom": "p_mxl2c1vn5mz8",
+        "updatedAt": "2026-12-14T14:12:14.451Z"
       }
     ],
     "id": "g11",
