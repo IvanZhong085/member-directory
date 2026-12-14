@@ -96,12 +96,13 @@ export async function renderSingleOverview() {
     await page.locator("#view-mode").selectOption("public-single");
     assert.equal(await page.locator("#grid .g").count(), 12);
     const rows = await page.locator("#grid li").evaluateAll(nodes => nodes.map(el => ({
-      name: el.querySelector(".n").textContent, company: el.querySelector(".company").textContent, position: el.querySelector(".position").textContent
+      id: el.dataset.mid, name: el.querySelector(".n").textContent, company: el.querySelector(".company").textContent, position: el.querySelector(".position").textContent
     })));
     const members = groups.flatMap(g => g.members);
     assert.equal(rows.length, members.length);
-    for (const m of members) assert.deepEqual(rows.find(row => row.name === m.name), {
-      name: m.name, company: profiles[m.id].company, position: profiles[m.id].position || ""
+    // 同名夥伴可能有不同職稱，依會員 ID 逐筆核對。
+    for (const m of members) assert.deepEqual(rows.find(row => row.id === m.id), {
+      id: m.id, name: m.name, company: profiles[m.id].company, position: profiles[m.id].position || ""
     });
     const expectedEmpty = members.filter(m => !(profiles[m.id]?.position || "").trim()).length;
     assert.equal(rows.filter(r => !r.position).length, expectedEmpty);
@@ -110,6 +111,8 @@ export async function renderSingleOverview() {
     // 螢幕寬度不足 1800px 時顯示依寬度排欄的閱讀版;橫式 2200px 五欄只在存圖/列印(.exporting)時出現,在那個版面下量。
     await page.locator(".sheet").evaluate(el => el.classList.add("exporting"));
     await noClipping("單張存圖版面不得重疊、裁字或拆組");
+    assert.deepEqual(await page.evaluate(() => [".g-h", ".n", ".company", ".position"]
+      .map(selector => getComputedStyle(document.querySelector(selector)).fontWeight)), ["700", "500", "400", "400"]);
     const after = await metrics();
     const columns = await page.locator("#grid .g").evaluateAll(nodes => [...new Set(nodes.map(n => Math.round(n.getBoundingClientRect().left)))]);
     await page.locator(".sheet").evaluate(el => el.classList.remove("exporting"));
@@ -121,7 +124,7 @@ export async function renderSingleOverview() {
     const dimensions = await page.evaluate(src => new Promise(resolve => {
       const img = new Image(); img.onload = () => resolve([img.naturalWidth, img.naturalHeight]); img.src = src;
     }), jpg);
-    assert.equal(dimensions[0], 6600);
+    assert.equal(dimensions[0], 7680);
     assert.ok(dimensions[0] > dimensions[1], "JPG 必須橫式");
     const pngDimensions = await page.evaluate(src => new Promise(resolve => {
       const img = new Image(); img.onload = () => resolve([img.naturalWidth, img.naturalHeight]); img.src = src;

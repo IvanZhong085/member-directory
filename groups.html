@@ -9,8 +9,8 @@
 <link rel="preconnect" href="https://member-directory-relay.retetrhjj123.workers.dev" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" onload="this.onload=null;this.rel='stylesheet'">
-<noscript><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet"></noscript>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet"></noscript>
 <style>
   :root{
     --red:#C8102E; --red-dark:#A50D26; --red-deep:#7C0A1D;
@@ -66,13 +66,13 @@
   /* ── 海報標題 ── */
   .mast{text-align:center; padding:0 0 2px;}
   .mast-title{
-    margin:0; font-weight:900; font-size:25px; line-height:1.3; letter-spacing:.045em;
+    margin:0; font-weight:700; font-size:25px; line-height:1.3; letter-spacing:.045em;
     color:var(--purple); outline:none;
   }
   .mast-title .accent{color:var(--red);}
   .mast-title .count{color:var(--red);}
   .mast-date{
-    position:absolute; right:150px; top:8px;   /* QR 在右上角佔約 130px,再靠右會疊到 */ font-size:11px; font-weight:800;
+    position:absolute; right:150px; top:8px;   /* QR 在右上角佔約 130px,再靠右會疊到 */ font-size:11px; font-weight:500;
     color:var(--ink); letter-spacing:.06em; outline:none; font-variant-numeric:tabular-nums;
   }
 
@@ -87,13 +87,13 @@
   }
   .g{min-width:0;}
   .sheet.internal .grid{grid-template-columns:repeat(3, minmax(0, 1fr));}
-  .internal-caption{display:none; margin:2px 0 5px; font-size:12px; font-weight:700; color:var(--muted);}
+  .internal-caption{display:none; margin:2px 0 5px; font-size:12px; font-weight:500; color:var(--muted);}
   .sheet.internal .internal-caption{display:block;}
   .g-h{
     background:var(--gc, var(--c-blue));
     border-radius:4px; padding:calc(2.5px * var(--s)) 4px;
     text-align:center; margin-bottom:calc(1.5px * var(--s));
-    font-size:calc(10.2px * var(--s)); font-weight:900; letter-spacing:.01em;
+    font-size:calc(10.2px * var(--s)); font-weight:700; letter-spacing:.01em;
     color:var(--ink); white-space:nowrap; overflow:hidden;
     box-shadow:0 1px 0 rgba(0,0,0,.12);
   }
@@ -104,15 +104,15 @@
     font-size:calc(9.8px * var(--s)); line-height:1.3;
     padding:calc(0.2px * var(--s)) 0;
   }
-  .n{flex:none; font-weight:800; letter-spacing:.03em; min-width:calc(42px * var(--s)); white-space:nowrap;}
+  .n{flex:none; font-weight:500; letter-spacing:.03em; min-width:calc(42px * var(--s)); white-space:nowrap;}
   .sep{flex:none; color:#C4C7CE; font-weight:400;}
-  .t{min-width:0; font-weight:500; color:#26272E;}
+  .t{min-width:0; font-weight:400; color:#26272E;}
   /* 組長:藍字粗體(整列) */
-  li.leader .n, li.leader .t{color:var(--leader); font-weight:900;}
+  li.leader .n, li.leader .t{color:var(--leader); font-weight:700;}
   li.leader .sep{color:var(--leader);}
   /* 招募席位:紅字,無姓名、對齊專業別欄 */
   li.recruit{padding-left:calc(46px * var(--s));}
-  li.recruit .t{color:var(--recruit); font-weight:700;}
+  li.recruit .t{color:var(--recruit); font-weight:500;}
   /* 會員各佔一列，招募席位並排換行，把每張六組的空間留給大字。 */
   .sheet.internal .g-h{
     font-size:calc(14px * var(--s)); line-height:1.2; padding:2px 4px;
@@ -130,7 +130,7 @@
   .sheet.public .company, .sheet.public .position{
     display:block; font-size:calc(8.6px * var(--s)); overflow-wrap:anywhere;
   }
-  .sheet.public .company{color:#26272E; font-weight:500;}
+  .sheet.public .company{color:#26272E;}
   .sheet.public .position{color:var(--muted);}
 
   /* ── QR(右上角) ──
@@ -214,7 +214,7 @@
     position:static; display:flex; align-items:center; justify-content:space-between;
     gap:12px; margin-top:24px;
   }
-  .sheet.large .large-brand{display:block; font-size:30px; font-weight:900; color:var(--red);}
+  .sheet.large .large-brand{display:block; font-size:30px; font-weight:700; color:var(--red);}
   .sheet.large .foot-qr canvas{width:60px; height:60px;}
   .sheet.large .foot-qr span{font-size:12px; line-height:1.6; letter-spacing:0;}
   @media print{
@@ -240,13 +240,13 @@
   .sheet.single .g-list{padding:0;}
   .sheet.single .g-list li{padding:2px 5px; margin:0; break-inside:avoid;}
   .sheet.single .g-list li:nth-child(even){background:#F2F3F5;}
-  .sheet.single .n{font-size:24px; line-height:1.48; font-weight:900; letter-spacing:0; white-space:normal;}
+  .sheet.single .n{font-size:24px; line-height:1.48; letter-spacing:0; white-space:normal;}
   .sheet.single .details{display:block; margin-top:0; font-size:20px; line-height:1.48; overflow-wrap:anywhere;}
-  .sheet.single .company{display:inline; font-size:20px; line-height:inherit; font-weight:500; color:#202127;}
+  .sheet.single .company{display:inline; font-size:20px; line-height:inherit; color:#202127;}
   .sheet.single .position{display:inline; font-size:20px; line-height:inherit; color:#454A54;}
   .sheet.single .detail-sep{color:#777C86; font-size:20px;}
   .sheet.single .foot{display:none;}
-  .sheet.single .large-brand{display:block; font-size:22px; line-height:1; font-weight:900; color:var(--red);}
+  .sheet.single .large-brand{display:block; font-size:22px; line-height:1; font-weight:700; color:var(--red);}
   .sheet.single .foot-qr{gap:5px;}
   .sheet.single .foot-qr canvas{width:30px; height:30px; border:0;}
   .sheet.single .foot-qr span{font-size:10px; line-height:1.2; letter-spacing:0;}
@@ -309,7 +309,7 @@
   <a class="tbtn" id="tbtn-admin" href="admin.html" style="display:none">← 回後台</a>
   <a class="tbtn" href="./">← 回名錄</a>
   <button class="tbtn" id="btn-jpg" type="button">🖼 存成 JPG</button>
-  <button class="tbtn" id="btn-png" type="button" hidden>存成 PNG</button>
+  <button class="tbtn" id="btn-png" type="button">存成 PNG</button>
   <button class="tbtn tbtn-primary" id="btn-print" onclick="window.print()" type="button">🖨 列印/存 PDF</button>
   <button class="tbtn" id="btn-print-all" type="button" hidden>全部小組存 PDF</button>
   <span id="public-status" class="public-status" role="status" aria-live="polite"></span>
@@ -341,7 +341,7 @@
 <script src="data.js?v=a846cb03"></script>
 <script src="data-fresh.js?v=2"></script>
 <script src="qrcode.js"></script>
-<script src="groups-view.js?v=3"></script>
+<script src="groups-view.js?v=4"></script>
 <script>
 (function(){
   "use strict";
@@ -398,12 +398,11 @@
     document.getElementById("btn-print").textContent = external ? "🖨 列印/存 PDF" : "🖨 全部 " + internalPages.length + " 張列印/存 PDF";
     document.getElementById("group-picker").hidden = !large;
     document.getElementById("btn-print-all").hidden = !large;
-    document.getElementById("btn-png").hidden = !single;
-    document.querySelector(".toolbar .tip").textContent = single ?
-      "橫式完整單張：點任一成員可看個人介紹頁；可存 JPG／PNG 或單頁橫式 PDF。" : large ?
-      "每組一張大字長圖：點任一成員可看個人介紹頁；可選組存 JPG 或全部存為多頁 PDF。" :
-      external ? "點任一成員可看個人介紹頁；標題與日期可點一下改字，總覽可存 JPG 或列印。" :
-      "依目前順序每 6 組一張；點任一成員可看個人介紹頁，標題與日期可點一下改字。";
+    document.getElementById("btn-png").textContent = external ? "存成 PNG" : "存第 " + internalPage + " 張 PNG";
+    var tip = single ? "橫式完整單張，可列印成單頁 PDF。" : large ?
+      "每組一張大字長圖，也可將全部小組存成多頁 PDF。" :
+      external ? "點標題或日期就能改字。" : "每 6 組一張，點標題或日期就能改字。";
+    document.querySelector(".toolbar .tip").textContent = tip + "點成員可看介紹。放大看字建議存 PNG。";
     document.title = (external ? "對外產業小組圖" : "產業小組表") + "｜" + SITE.ORG_NAME;
     sheet.classList.toggle("internal", !external);
     sheet.classList.toggle("public", external);
@@ -684,7 +683,7 @@
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
   if(document.fonts && document.fonts.addEventListener) document.fonts.addEventListener("loadingdone", fit);
 
-  /* ══ 存成 JPG ══════════════════════════════════════════════════════════
+  /* ══ 存成 JPG／PNG ═════════════════════════════════════════════════════
      固定 16:9(跟底圖同比例),跟裝置、跟瀏覽器的列印面板都無關 —— iOS Safari 會
      忽略 @page 的 size,列印常常跑出直式,這條路繞過那個問題。
 
@@ -771,7 +770,8 @@
     // ② 文字:逐個文字節點、逐行畫回原位
     var walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT, null, false);
     var sharedRange = document.createRange();
-    ctx.textBaseline = "bottom";
+    // Range 的底部包含字型留白，直接對齊底部會讓組名壓到色條下緣。
+    ctx.textBaseline = "middle";
     var node;
     while((node = walker.nextNode())){
       if(!node.nodeValue || !node.nodeValue.trim()) continue;
@@ -780,10 +780,12 @@
       var ps = getComputedStyle(pe);
       if(ps.visibility === "hidden" || ps.display === "none") continue;
       ctx.font = ps.fontStyle + " " + ps.fontWeight + " " + ps.fontSize + " " + ps.fontFamily;
+      if("letterSpacing" in ctx) ctx.letterSpacing = ps.letterSpacing === "normal" ? "0px" : ps.letterSpacing;
       ctx.fillStyle = ps.color;
       var lines = textLines(node, sharedRange);
       for(var L = 0; L < lines.length; L++){
-        ctx.fillText(lines[L].text, lines[L].left, lines[L].bottom);
+        var line = lines[L];
+        ctx.fillText(line.text, line.left, (line.top + line.bottom) / 2);
       }
     }
 
@@ -791,29 +793,36 @@
     var qrc = document.getElementById("foot-qr-canvas");
     if(qrc && qrc.width){
       var rq = qrc.getBoundingClientRect();
-      if(rq.width > 0) ctx.drawImage(qrc, rq.left, rq.top, rq.width, rq.height);
+      if(rq.width > 0){
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(qrc, rq.left, rq.top, rq.width, rq.height);
+      }
     }
     return cv;
   }
 
   function saveImage(format){
     var png = format === "png", mime = png ? "image/png" : "image/jpeg";
+    var quality = png ? undefined : 0.98;
     var btn = document.getElementById(png ? "btn-png" : "btn-jpg");
     var label = btn.textContent;
-    btn.disabled = true; btn.textContent = "產生中…";
-
-    /* 以 297mm 寬換算 300dpi = 3508×1973(16:9)。手機記憶體吃不下時退到 200、150dpi ——
-       寧可解析度低一點,也不要按下去沒反應。 */
-    var dpis = [300, 200, 150];
+    // 每次依文字與版面直接重畫。手機畫布受限時，先退回原畫質，再逐級縮小。
+    var widths = mode === "public-single" ? [7680, 6600, 4400, 2200] :
+      mode === "public-large" ? [1560, 1170, 780, 390] : [5120, 3508, 2339, 1754];
+    var controls = [modeSelect, internalPageSelect, groupSelect,
+      document.getElementById("btn-jpg"), document.getElementById("btn-png")];
+    function setBusy(busy){
+      controls.forEach(function(el){ el.disabled = busy; });
+      btn.textContent = busy ? "產生中…" : label;
+    }
+    setBusy(true);
 
     function attempt(i){
-      if(i >= dpis.length){
-        btn.disabled = false; btn.textContent = label;
+      if(i >= widths.length){
+        setBusy(false);
         alert("這台裝置的記憶體不夠產生圖片,請改用「列印/存 PDF」。");
         return;
       }
-      var targetW = mode === "public-single" ? [6600, 4400, 2200][i] :
-        mode === "public-large" ? [1170, 780, 390][i] : Math.round(297 / 25.4 * dpis[i]);
       var cv;
       /* 撷取期間把版面釘回桌面 16:9:量寬與逐字重畫都必須在這個版面下進行,否則手機的
          窄螢幕 2 欄版面會被畫進圖裡。paintSheet 是同步的,畫完 cv 已含像素,之後的
@@ -822,7 +831,7 @@
       try{
         fit();
         var basePx = sheet.getBoundingClientRect().width;   // 在桌面版面下量,scaleK 才正確
-        cv = paintSheet(targetW / basePx);
+        cv = paintSheet(widths[i] / basePx);
       }catch(e){ cv = null; }
       finally{ sheet.classList.remove("exporting"); fit(); }
       if(!cv){ attempt(i + 1); return; }
@@ -838,19 +847,29 @@
         a.rel = "noopener";
         document.body.appendChild(a); a.click(); a.remove();
         if(revoke) setTimeout(function(){ URL.revokeObjectURL(url); }, 30000);
-        btn.disabled = false; btn.textContent = label;
+        setBusy(false);
       };
-      if(cv.toBlob){
-        cv.toBlob(function(blob){
-          if(!blob){ attempt(i + 1); return; }
-          done(URL.createObjectURL(blob), true);
-        }, mime, png ? undefined : 0.95);
-      } else {
-        try{ done(cv.toDataURL(mime, png ? undefined : 0.95), false); }
-        catch(e){ attempt(i + 1); }
+      // 編碼後立即釋放大畫布，避免重試或連存兩張時同時佔用兩份記憶體。
+      try{
+        if(cv.toBlob){
+          cv.toBlob(function(blob){
+            cv.width = 0;
+            if(!blob || !blob.size){ attempt(i + 1); return; }
+            done(URL.createObjectURL(blob), true);
+          }, mime, quality);
+        } else {
+          var url = cv.toDataURL(mime, quality);
+          cv.width = 0;
+          if(url === "data:,"){ attempt(i + 1); return; }
+          done(url, false);
+        }
+      }catch(e){
+        cv.width = 0;
+        attempt(i + 1);
       }
     }
-    attempt(0);
+    if(document.fonts) document.fonts.ready.then(function(){ attempt(0); });
+    else attempt(0);
   }
   document.getElementById("btn-jpg").addEventListener("click", function(){ saveImage("jpg"); });
   document.getElementById("btn-png").addEventListener("click", function(){ saveImage("png"); });

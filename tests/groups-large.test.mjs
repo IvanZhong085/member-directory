@@ -11,7 +11,7 @@ const result = await renderPublicGroups({
 const profiles = JSON.parse(await readFile(new URL("../data/_public-profiles.json", import.meta.url)));
 for (const item of result.groups) {
   const group = groups.find(g => g.code === item.code);
-  assert.equal(item.width, 1170);
+  assert.equal(item.width, 1560);
   assert.equal(item.rows.length, group.members.length);
   assert.deepEqual(item.fonts, { name: 28, company: 20, position: 18 });
   assert.equal(item.scale, "1.00", "大字版不得用 fit 縮小文字");
