@@ -88,7 +88,6 @@
         m._targetFields = targetFields;
         m._directLow = directFields.map(f => f.text).join(" ").toLowerCase();
         m._targetLow = targetFields.map(f => f.text).join(" ").toLowerCase();
-        m._haystack = (m._directLow + " " + m._targetLow).trim();
         memberById.set(m.id, m);
         memberIndex.push(m);
       });
@@ -408,11 +407,9 @@
     const canDrawPack = typeof SITE !== "undefined" && SITE.POPUP_AD && SITE.POPUP_AD.enabled && SITE.POPUP_AD.mode === "draw";
     const fbUrl = typeof SITE !== "undefined" && /^https?:\/\/\S+$/.test(String(SITE.FACEBOOK_URL || "").trim()) ? String(SITE.FACEBOOK_URL).trim() : "";
     const radarKeywords = ["餐飲", "團購", "企業", "工廠", "食品", "行銷", "裝潢"];
-    const foodCount = foodGroups.reduce((n, g) => n + g.members.length, 0);
     const radarItems = radarKeywords.map(kw => {
-      const k = kw.toLowerCase();
-      const cnt = memberIndex.filter(m => m._haystack.includes(k)).length + seatIndex.filter(s => s.key.includes(k)).length;
-      return { kw, cnt };
+      const { totalMatched, seats } = searchMatches(kw);
+      return { kw, cnt: totalMatched + seats.length };
     }).filter(x => x.cnt > 0);
     let html = `
       <section class="hero">
@@ -457,12 +454,11 @@
           <div class="stat"><div class="stat-num">${TOTAL_MEMBERS}</div><div class="stat-label">位成員</div></div>
           ${siteViews === "failed" ? "" : `<div class="stat" id="stat-views"><div class="stat-num">${typeof siteViews === "number" ? fmtNum(siteViews) : "…"}</div><div class="stat-label">累計瀏覽</div></div>`}
         </div>
-        ${radarItems.length || foodCount ? `
+        ${radarItems.length ? `
         <section class="match-radar anim" style="--i:4" aria-label="商務對接">
           <div class="radar-label">${I.target}<span>想找合作夥伴或潛在客戶？點一下看誰能對接：</span></div>
           <div class="radar-chips">
             ${radarItems.map(r => `<a class="radar-chip" href="#/search/${encodeURIComponent(r.kw)}">${esc(r.kw)}<span class="radar-n">${r.cnt}</span></a>`).join("")}
-            ${foodCount ? `<a class="radar-chip radar-food" href="#/food">食品餐飲夥伴<span class="radar-n">${foodCount}</span></a>` : ""}
           </div>
         </section>` : ""}
       </section>
@@ -820,6 +816,7 @@
     if(vcardBtn) vcardBtn.addEventListener("click", () => ShareTools.downloadVCard(m));
   }
 
+  // 保留已分享的 #/food 及各組連結，首頁直接使用「餐飲」和「食品」搜尋。
   function renderFoodPartners(selected){
     if(!foodGroups.length) return renderNotFound("目前沒有食品餐飲夥伴");
     const all = foodGroups.flatMap(g => g.members);
@@ -841,15 +838,28 @@
       ).join("")}</div>`;
   }
 
-  function renderSearch(q){
+  // 首頁數量與搜尋結果共用比對規則。先保留文字命中的理由，再按組別補齊其餘夥伴。
+  function searchMatches(q){
     const query = q.trim().toLowerCase();
-    const direct = memberIndex.filter(m => m._directLow.includes(query));
-    const target = memberIndex.filter(m => !m._directLow.includes(query) && m._targetLow.includes(query));
+    const includeFood = query === "餐飲" || query === "食品";
+    const direct = [], target = [], related = [];
+    for(const m of memberIndex){
+      if(m._directLow.includes(query)) direct.push(m);
+      else if(m._targetLow.includes(query)) target.push(m);
+      else if(includeFood && foodCodes.has(m._group.code)) related.push(m);
+    }
     // 席次名稱很短,單一個字(像「師」)會掃到一大片席次,滿兩個字才拿去比對
     const seats = query.length >= 2 ? seatIndex.filter(s => s.key.includes(query)) : [];
+    const totalMatched = direct.length + target.length + related.length;
+    return { query, direct, target, related, seats, totalMatched };
+  }
+
+  function renderSearch(q){
+    const { query, direct, target, related, seats, totalMatched } = searchMatches(q);
     const countParts = [];
     if(direct.length) countParts.push(`相關專業／服務 ${direct.length} 位`);
     if(target.length) countParts.push(`正在找這類客戶／合作 ${target.length} 位`);
+    if(related.length) countParts.push(`小組其他夥伴 ${related.length} 位`);
     if(seats.length) countParts.push(`招募席次 ${seats.length} 筆`);
     const countText = countParts.join(" · ") || "成員 0 筆";
     if(liveRegion) liveRegion.textContent = `搜尋「${q}」，${countText}`;
@@ -859,7 +869,7 @@
         <h1 class="result-title">「<span class="q">${esc(q)}</span>」的商務對接結果</h1>
         <div class="result-sub">${countText}</div>
       </div>`;
-    if(direct.length === 0 && target.length === 0 && seats.length === 0){
+    if(!totalMatched && !seats.length){
       // 找不到人也別讓來賓卡在這頁:給他三條路——看席次、直接報名參訪(帶著關鍵字)、回首頁
       html += `
         <div class="empty-state">
@@ -895,6 +905,18 @@
         target.forEach((m, i) => { html += memberCardHTML(m, i, true, true, matchReasonHTML(m._targetFields, query, true)); });
         html += `</div></section>`;
       }
+      if(related.length){
+        html += `
+          <section class="search-sec search-sec-related">
+            <div class="search-sec-head">
+              <h2>${I.users} 食品餐飲小組的其他夥伴 <span class="section-count">${related.length} 位</span></h2>
+              <p class="search-sec-sub">來自 A1、A2、B1、B2，點選夥伴查看專業與引薦需求</p>
+            </div>
+            <div class="grid-members">${related.map((m, i) =>
+              memberCardHTML(m, i, true, true, matchReasonHTML(m._targetFields, "", true))
+            ).join("")}</div>
+          </section>`;
+      }
       if(seats.length){
         html += `
           <section class="seat-results" aria-labelledby="seat-results-title">
@@ -912,7 +934,6 @@
             </div>
           </section>`;
       }
-      const totalMatched = direct.length + target.length;
       if(totalMatched > 0){
         html += `<div class="visit-nudge search-nudge">${I.ticket}<div class="visit-nudge-text"><b>想認識上面這 ${totalMatched} 位夥伴？</b><span>來參訪一次例會，一次跟大家面對面對接。</span></div><a class="visit-nudge-btn" href="visitor.html?q=${qParam}">我要報名參訪</a></div>`;
       }
