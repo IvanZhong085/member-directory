@@ -10,6 +10,12 @@ const SITE = {
      改完推上去,「同步網站資料」會自動重建 m/ 夥伴頁與 sitemap.xml。 */
   AREA: "雲林",             // 分會所在地,例如 "雲林"。填了會出現在每位夥伴頁的標題與描述,
                             // 讓「地區+行業」的搜尋(如「雲林 豬肉批發」)也對得上;留空就不出現。
+  NETWORK_NAME: "BNI",
+  REGION_NAME: "投嘉雲彰區域",
+  REGION_URL: "https://www.twbni.com.tw/html/main",
+  MEETING_TIME: "每週四 06:30–09:00",   // 改期時一併檢查 visitor.html 的加入行事曆功能
+  MEETING_PLACE: "Zoom 線上會議",
+  FOOD_GROUP_CODES: ["A1", "A2", "B1", "B2"], // 首頁對接、舊分享連結與食品專題共用
   ORG_ALIASES: ["BNI 雲榮鑽石分會", "BNI 雲榮分會", "雲榮分會", "BNI Yunjung Diamond Chapter"],
                             // 別人可能用來搜分會的其他寫法(寫進結構化資料與頁尾)
   FACEBOOK_URL: "https://www.facebook.com/profile.php?id=100076164792526",
@@ -45,13 +51,14 @@ const SITE = {
                             // 有 token 才會帶「連結代碼」(沒有也能用,只是舊連結再填一次時少一層保護)。
 
   /* ── 開站彈出廣告(popup-ad.js 讀這段)──────────────────────────────
-     打開名錄首頁立刻跳出一個可關閉的視窗(只在首頁;個人頁、分組頁的連結不會跳)。改完這段推上去就生效,不用動程式。
+     預設只顯示首頁抽卡按鈕。訪客自己開卡包，重新整理也不會蓋住名錄。
      • enabled:false 就完全不出現(也不會多下載任何東西)。
      • 換一檔新廣告時記得改 id,已經看過舊廣告的人才會再看到新的。
      • 網址加 ?ad 可強制顯示(檢查內容用);加 ?noad 可暫時關掉(例如會議投影)。 */
   POPUP_AD: {
     enabled: true,
     id: "pack-2026-12b",            // 廣告代號,換內容就換一個(看過的人才會再看到新的)
+    autoOpen: false,                // 改成 true 才依 frequency 和 delayMs 自動開啟
     frequency: "always",            // "always" 每次進首頁都出現 / "daily" 每人每天一次 / "session" 每次開瀏覽器一次 / "once" 同一則廣告每人只看一次(換 id 才會再出現)
     startDate: "",                  // 檔期開始(YYYY-MM-DD),留空=立即
     endDate: "",                    // 檔期結束(含當天),留空=不限

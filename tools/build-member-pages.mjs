@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 產生每位成員的公開介紹頁(m/<id>.html)、產業小組頁(m/g/<組id>.html)、成員一覽(m/index.html)與 sitemap.xml。
+/* 產生每位成員的公開介紹頁(m/<id>.html)、產業小組頁(m/g/<組id>.html)、成員一覽(m/index.html)、三個專題、首頁與參訪頁的靜態區塊及 sitemap.xml。
 
    ── 為什麼要有這些「靜態頁」──────────────────────────────────────────
    名錄首頁是 index.html#/member/<id>:成員資料由 JS 從 data.js 畫出來,網址又用 # 區分。
@@ -29,6 +29,8 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, exists
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import SITE from "../site-config.js";
+import { clean, esc, list, oneLine, groupLabel, seats } from "./directory-text.mjs";
+import { GUIDES, guideLinks, guideContent, guideCss } from "./directory-guides.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SITE_BASE = SITE.SITE_BASE;
@@ -36,12 +38,6 @@ const ORG = SITE.ORG_NAME;
 const OUT_DIR = join(ROOT, "m");
 const GROUP_DIR = "g";             // 產業小組頁放在 m/g/,和成員頁分開,檔名不可能撞到成員 id
 
-/* data.js 裡偶爾有從投影片貼過來的 \u000B(垂直定位字元),當換行看;其他控制字元在 HTML/XML 都不合法,一律拿掉 */
-const clean = s => String(s ?? "").replace(/\u000B/g, "\n").replace(/[\u0000-\u0008\u000C\u000E-\u001F\u007F]/g, "").trim();
-const esc = s => clean(s).replace(/[&<>"']/g, c =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const list = a => (Array.isArray(a) ? a : []).flatMap(x => clean(x).split("\n")).map(x => x.trim()).filter(Boolean);
-const oneLine = s => clean(s).replace(/\s*\n\s*/g, " ");
 /* JSON-LD 放在 <script> 裡,"</" 會提早結束 script,轉成 < */
 const jsonLd = o => JSON.stringify(o).replace(/</g, "\\u003c");
 const day = s => { const d = new Date(clean(s)); return isNaN(d) ? "" : d.toISOString().slice(0, 10); };
@@ -50,12 +46,14 @@ const maxDay = days => days.filter(Boolean).sort().pop() || "";
 /* 分會所在地、別名與社群網址(選填)。AREA 例如「雲林」:填了才會出現在標題、描述與結構化資料。
    ORG_ALIASES 是大家可能用來搜分會的其他寫法(例如「BNI 雲榮鑽石分會」)。 */
 let AREA, ALIASES, ORG_FULL, GA4_ID, FB_URL;
+const brand = [SITE.NETWORK_NAME, ORG].join(" ");
+const region = [SITE.NETWORK_NAME, SITE.REGION_NAME].join(" ");
 function setSeoConfig({ AREA: area = "", ORG_ALIASES: aliases = [], GA4_ID: ga4 = "", FACEBOOK_URL: fb = "" } = {}){
   AREA = oneLine(area);
   GA4_ID = /^G-[A-Z0-9]{4,20}$/.test(ga4 || "") ? ga4 : "";
   FB_URL = /^https?:\/\/\S+$/.test(oneLine(fb)) ? oneLine(fb) : "";
   ALIASES = (Array.isArray(aliases) ? aliases : []).map(oneLine).filter(Boolean);
-  ORG_FULL = AREA ? `${AREA}・${ORG}` : ORG;          // 標題、描述裡的分會寫法
+  ORG_FULL = AREA ? `${SITE.NETWORK_NAME} ${AREA}・${ORG}` : brand;          // 標題、描述裡的分會寫法
 }
 
 const isRemoteImage = img => img && !/^data:/.test(img);
@@ -70,17 +68,21 @@ const imageUrl = img => SITE_BASE + "images/" + encodeURIComponent(img);
 const memberUrl = m => SITE_BASE + "m/" + encodeURIComponent(m.id) + ".html";
 const groupUrl = g => SITE_BASE + "m/" + GROUP_DIR + "/" + encodeURIComponent(g.slug) + ".html";
 const hasWebsite = m => /^https?:\/\//.test(clean(m.website));
-const groupLabel = g => [clean(g.code), clean(g.name)].filter(Boolean).join("・");
 
 const ORG_ID = SITE_BASE + "#org";
 const WEBSITE_ID = SITE_BASE + "#website";
 /* 每頁都放完整的分會與網站節點(Google 只在同一頁內用 @id 合併),其他節點用 @id 指回來 */
 function siteNodes(){
   const org = { "@type": "Organization", "@id": ORG_ID, "name": ORG, "url": SITE_BASE };
+  org.parentOrganization = { "@type": "Organization", name: region, url: SITE.REGION_URL,
+    parentOrganization: { "@type": "Organization", name: SITE.NETWORK_NAME, url: "https://www.bni.com/" } };
+  org.logo = SITE_BASE + "favicon.svg";
+  org.image = SITE_BASE + "og-image.png";
   if(ALIASES.length) org.alternateName = ALIASES;
   if(AREA) org.areaServed = { "@type": "AdministrativeArea", "name": AREA };
   if(FB_URL) org.sameAs = [FB_URL];
   const site = { "@type": "WebSite", "@id": WEBSITE_ID, "url": SITE_BASE, "name": ORG + "會員名錄", "inLanguage": "zh-Hant-TW", "publisher": { "@id": ORG_ID } };
+  if(ALIASES.length) site.alternateName = ALIASES.slice(0, 2).map(name => name + "會員名錄");
   return [org, site];
 }
 function breadcrumb(id, items){
@@ -100,7 +102,7 @@ function clip(s, max = 150){
 const CSS = `
 :root{--red:#C8102E;--red-dark:#A50D26;--red-50:#FDF3F5;--ink:#1B1C22;--muted:#6E727E;--border:#EAEBEF;--bg-soft:#F8F8F9}
 *{box-sizing:border-box}
-body{margin:0;background:#fff;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.65;-webkit-text-size-adjust:100%}
+body{margin:0;overflow-wrap:anywhere;background:#fff;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.65;-webkit-text-size-adjust:100%}
 a{color:var(--red-dark)}
 .top{border-bottom:3px solid var(--red);padding:12px 16px}
 .top a{color:var(--ink);text-decoration:none;font-weight:800;letter-spacing:.02em}
@@ -109,8 +111,8 @@ main{max-width:760px;margin:0 auto;padding:20px 16px 48px}
 .crumb{font-size:13px;color:var(--muted);margin-bottom:14px}
 .crumb a{color:var(--muted)}
 .hero{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap}
-.photo{width:180px;max-width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:16px;background:var(--bg-soft);border:1px solid var(--border)}
-.hero-text{flex:1;min-width:220px}
+.photo{width:180px;max-width:100%;height:auto;aspect-ratio:4/5;object-fit:cover;object-position:50% 12%;border-radius:16px;background:var(--bg-soft);border:1px solid var(--border)}
+.hero-text{flex:1;min-width:min(220px,100%)}
 .badge{display:inline-block;font-size:12px;font-weight:700;color:var(--red-dark);background:var(--red-50);border-radius:999px;padding:3px 10px;margin:0 6px 6px 0;text-decoration:none}
 h1{font-size:32px;line-height:1.25;margin:4px 0 4px}
 .title{font-size:18px;font-weight:700;color:var(--red-dark)}
@@ -132,8 +134,8 @@ ul{margin:0;padding-left:20px}
 .group{margin-top:26px}
 .people{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
 .people a{display:flex;gap:10px;align-items:center;height:100%;padding:10px 12px;border:1px solid var(--border);border-radius:12px;text-decoration:none;color:var(--ink)}
-.people img{width:48px;height:60px;flex:none;object-fit:cover;border-radius:8px;background:var(--bg-soft)}
-.people b{display:block}
+.people img{width:48px;height:60px;flex:none;object-fit:cover;object-position:50% 12%;border-radius:8px;background:var(--bg-soft)}
+.people div{min-width:0}.people b{display:block}
 .people span{display:block;font-size:13px;color:var(--muted)}
 .people small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
@@ -146,9 +148,9 @@ footer{border-top:1px solid var(--border);color:var(--muted);font-size:13px;text
 
 /* 流量分析:site-config.js 填了 GA4_ID 才輸出這一行;留空時頁面維持零外部程式。
    ID 寫在 data-ga4 上(夥伴頁不載入 site-config.js),只允許 G- 開頭的安全字元(setSeoConfig 驗證)。 */
-const gaTag = icon => GA4_ID ? `<script src="${icon.replace(/favicon\.svg$/, "analytics.js")}?v=1" data-ga4="${GA4_ID}" defer></script>\n` : "";
+const gaTag = (icon, memberId) => GA4_ID ? `<script src="${icon.replace(/favicon\.svg$/, "analytics.js")}?v=2" data-ga4="${GA4_ID}"${memberId ? ` data-member="${esc(memberId)}"` : ""} defer></script>\n` : "";
 
-function head({ title, desc, url, image, imageAlt, ogType, icon, extra = "" }){
+function head({ title, desc, url, image, imageAlt, ogType, icon, memberId, styles = "", extra = "" }){
   return `<!doctype html>
 <html lang="zh-Hant-TW">
 <head>
@@ -168,14 +170,14 @@ function head({ title, desc, url, image, imageAlt, ogType, icon, extra = "" }){
 <meta property="og:image:alt" content="${esc(imageAlt)}">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/svg+xml" href="${icon}">
-<style>${CSS}</style>
+<style>${CSS}${styles}</style>
 <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"*admin.html*"}},{"not":{"href_matches":"*notrack*"}},{"not":{"href_matches":"*noad*"}},{"not":{"selector_matches":"[download],[target=_blank]"}}]},"eagerness":"moderate"}]}</script>
-${gaTag(icon)}${extra}</head>`;
+${gaTag(icon, memberId)}${extra}</head>`;
 }
 
 /* up = 回到網站根目錄的相對路徑("../" 或 "../../"),m = 回到 m/ 的相對路徑 */
-const topBar = up => `<header class="top"><a href="${up}index.html">${esc(ORG)}<small>MEMBER DIRECTORY</small></a></header>`;
-const foot = (up, m) => `<footer>${esc(ALIASES[0] || ORG)}會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a>${FB_URL ? ` · <a href="${esc(FB_URL)}" target="_blank" rel="noopener noreferrer">Facebook 粉專</a>` : ""}</footer>`;
+const topBar = up => `<header class="top"><a href="${up}index.html">${esc(brand)}<small>${esc(SITE.BRAND_SUB)}</small></a></header>`;
+const foot = (up, m, current) => `<footer>${esc(brand)}${ALIASES[2] ? `（${esc(ALIASES[2])}）` : ""} · ${esc(region)}<br>${guideLinks(m, current)}<br>會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a>${FB_URL ? ` · <a href="${esc(FB_URL)}" target="_blank" rel="noopener noreferrer">Facebook 粉專</a>` : ""}</footer>`;
 
 function section(label, items){
   if(!items.length) return "";
@@ -183,13 +185,13 @@ function section(label, items){
 }
 
 /* 一位夥伴在列表裡的樣子(同組夥伴、小組頁、一覽頁共用) */
-function personCard(m, href, { hasThumb, imgUp, showServices = false }){
+function personCard(m, href, { hasThumb, imgUp, showServices = false, code = "", service = "" }){
   const sub = [oneLine(m.title), oneLine(m.company)].filter(Boolean).join("・");
-  const svc = showServices ? list(m.services).slice(0, 3).join("、") : "";
+  const svc = showServices ? list(m.services).slice(0, 3).join("、") : service;
   const img = isRemoteImage(m.image) && imgUp
     ? `<img src="${imgUp}images/${photoPath(m.image, hasThumb, "s")}" alt="" width="48" height="60" loading="lazy" decoding="async">`
     : "";
-  return `<li><a href="${href}">${img}<div><b>${esc(oneLine(m.name))}</b>${sub ? `<span>${esc(sub)}</span>` : ""}${svc ? `<small>${esc(svc)}</small>` : ""}</div></a></li>`;
+  return `<li><a href="${href}">${img}<div><b>${esc(oneLine(m.name))}</b>${sub ? `<span>${esc(sub)}</span>` : ""}${svc ? `<small>${esc(svc)}</small>` : ""}${code ? `<small>${esc(code)} 組</small>` : ""}${m.dataIssue ? "<small>資料待本人確認</small>" : ""}</div></a></li>`;
 }
 
 function groupChips(groups, current, prefix){
@@ -219,9 +221,9 @@ const shortCompany = c => c.split(/[，,、;；]/)[0].replace(/(股份)?有限�
 function describe(f){
   const parts = [f.name + (f.company ? `｜${companyWithPosition(f)}` : "") + "。"];
   if(f.profession) parts.push(`專精${f.profession}。`);
+  parts.push(`${ORG_FULL}${f.gl ? " " + f.gl : ""}夥伴。`);
   if(f.services.length) parts.push("服務項目：" + f.services.join("、") + "。");
   if(f.targets.length) parts.push("適合引薦：" + f.targets.join("、") + "。");
-  parts.push(`${ORG_FULL}${f.gl ? " " + f.gl : ""}夥伴。`);
   return clip(parts.join(""));
 }
 
@@ -311,7 +313,7 @@ function memberPage(m, g, isLeader, ctx){
     ? `\n<a class="btn" href="../images/${encodeURIComponent(m.image)}" download="${esc(photoDlName)}">下載照片</a>`
     : "";
 
-  return `${head({ title, desc, url, image: img, imageAlt: photoAlt, ogType: "profile", icon: "../favicon.svg", extra: ld })}
+  return `${head({ title, desc, url, image: img, imageAlt: photoAlt, ogType: "profile", memberId: m.id, icon: "../favicon.svg", extra: ld })}
 <body>
 ${topBar("../")}
 <main>
@@ -359,9 +361,9 @@ function groupPage(g, ctx){
   const url = groupUrl(g);
   const n = g.members.length;
   const professions = [...new Set(g.members.map(m => oneLine(m.title)).filter(Boolean))];
-  const recruiting = list(g.recruiting);
-  const title = `${gl}｜${professions.slice(0, 3).join("、")}${professions.length > 3 ? "等" : ""}｜${ORG_FULL}`;
-  const desc = clip(`${ORG_FULL}「${gl}」共 ${n} 位夥伴` + (professions.length ? `，專業涵蓋${professions.join("、")}` : "") + "。可直接查看每位夥伴的服務項目與適合引薦對象。");
+  const recruiting = seats(g);
+  const title = [gl, professions.slice(0, 3).join("、") + (professions.length > 3 ? "等" : ""), ORG_FULL].filter(Boolean).join("｜");
+  const desc = clip(`${ORG_FULL}「${gl}」有 ${n} 筆夥伴介紹` + (professions.length ? `，專業涵蓋${professions.join("、")}` : "") + "。可直接查看每位夥伴的服務項目與適合引薦對象。");
   const firstImg = g.members.find(m => isRemoteImage(m.image));
   const ogImg = firstImg ? imageUrl(firstImg.image) : SITE_BASE + "og-image.png";
   const crumbs = breadcrumb(url + "#breadcrumb", [[ORG + "會員名錄", SITE_BASE], ["全部夥伴", SITE_BASE + "m/"], [gl, url]]);
@@ -375,7 +377,7 @@ function groupPage(g, ctx){
   if(mod) coll.dateModified = mod;
   const ld = ldScript([coll, crumbs, ...siteNodes()]);
   const recruitBlock = recruiting.length
-    ? `<section><h2>本組正在找的專業</h2><ul class="chips">${recruiting.map(x => `<li><span>${esc(x)}</span></li>`).join("")}</ul><p style="margin:8px 0 0;font-size:14px">你就是這個專業，或認識適合的人？<a href="../../visitor.html">報名參訪例會 →</a></p></section>`
+    ? `<section><h2>本組正在找的專業</h2><ul class="chips">${recruiting.map(x => `<li><span>${esc(x)}</span></li>`).join("")}</ul><p style="margin:8px 0 0;font-size:14px">你就是這個專業，或認識適合的人？<a href="../../visitor.html?g=${encodeURIComponent(g.id || "")}#cta">報名參訪例會 →</a></p></section>`
     : "";
   return `${head({ title, desc, url, image: ogImg, imageAlt: gl, ogType: "website", icon: "../../favicon.svg", extra: ld })}
 <body>
@@ -383,10 +385,10 @@ ${topBar("../../")}
 <main>
 <nav class="crumb" aria-label="路徑"><a href="../../index.html">名錄首頁</a> › <a href="../">全部夥伴</a> › ${esc(gl)}</nav>
 <h1>${esc(gl)}</h1>
-<p class="about" style="margin-top:4px">${esc(ORG_FULL)}「${esc(gl)}」共 ${n} 位夥伴${professions.length ? `，專業涵蓋${esc(professions.join("、"))}` : ""}。點姓名可看每位夥伴的服務項目、適合引薦對象與聯繫方式。</p>
-<section><h2>本組夥伴</h2><ul class="people">${g.members.map(m => personCard(m, "../" + encodeURIComponent(m.id) + ".html", { hasThumb, imgUp: "../../", showServices: true })).join("")}</ul></section>
+<p class="about" style="margin-top:4px">${esc(ORG_FULL)}「${esc(gl)}」有 ${n} 筆夥伴介紹${professions.length ? `，專業涵蓋${esc(professions.join("、"))}` : ""}。${n ? "點姓名可看每位夥伴的服務項目與適合引薦對象。" : "歡迎參訪了解本組正在找的專業。"}</p>
+${n ? `<section><h2>本組夥伴</h2><ul class="people">${g.members.map(m => personCard(m, "../" + encodeURIComponent(m.id) + ".html", { hasThumb, imgUp: "../../", showServices: true })).join("")}</ul></section>` : ""}
 ${recruitBlock}
-<div class="cta"><a class="btn primary" href="../../visitor.html">報名參訪，認識整組夥伴</a><a class="btn" href="../../index.html">回名錄首頁</a></div>
+<div class="cta"><a class="btn primary" href="../../visitor.html?g=${encodeURIComponent(g.id || "")}#cta">報名參訪，認識整組夥伴</a><a class="btn" href="../../index.html">回名錄首頁</a></div>
 ${groupChips(groups, g, "")}
 </main>
 ${foot("../../", "../")}
@@ -399,7 +401,7 @@ function indexPage(groups, ctx){
   const url = SITE_BASE + "m/";
   const total = groups.reduce((n, g) => n + g.members.length, 0);
   const title = `全部夥伴一覽｜${ORG_FULL}會員名錄`;
-  const desc = clip(`${ORG_FULL}全部 ${total} 位會員夥伴，依 ${groups.length} 個產業小組排列：${groups.map(g => clean(g.name)).filter(Boolean).join("、")}。查看每位夥伴的公司、專業與服務項目。`);
+  const desc = clip(`${ORG_FULL}收錄 ${total} 筆夥伴介紹，依 ${groups.length} 個產業小組排列：${groups.map(g => clean(g.name)).filter(Boolean).join("、")}。查看每位夥伴的公司、專業與服務項目。`);
   const crumbs = breadcrumb(url + "#breadcrumb", [[ORG + "會員名錄", SITE_BASE], ["全部夥伴", url]]);
   const coll = {
     "@type": "CollectionPage", "@id": url, "url": url, "name": title, "description": desc,
@@ -408,16 +410,16 @@ function indexPage(groups, ctx){
       "itemListElement": groups.map((g, i) => ({ "@type": "ListItem", "position": i + 1, "url": groupUrl(g), "name": groupLabel(g) })) },
   };
   const ld = ldScript([coll, crumbs, ...siteNodes()]);
-  const body = groups.map(g => `<section class="group" id="${esc(clean(g.code))}"><h2><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">${esc(groupLabel(g))}</a></h2><ul class="people">${
+  const body = groups.map(g => `<section class="group" id="${esc(clean(g.code) || g.slug)}"><h2><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">${esc(groupLabel(g))}</a></h2>${g.members.length ? `<ul class="people">${
     g.members.map(m => personCard(m, encodeURIComponent(m.id) + ".html", ctx)).join("")
-  }</ul></section>`).join("\n");
+  }</ul>` : `<p>招募中：${esc(seats(g).join("、"))}</p>`}</section>`).join("\n");
   return `${head({ title, desc, url, image: SITE_BASE + "og-image.png", imageAlt: ORG + "會員名錄", ogType: "website", icon: "../favicon.svg", extra: ld })}
 <body>
 ${topBar("../")}
 <main>
 <nav class="crumb" aria-label="路徑"><a href="../index.html">名錄首頁</a> › 全部夥伴</nav>
 <h1>全部夥伴一覽</h1>
-<p style="color:var(--muted);margin:0">${esc(ORG_FULL)}共 ${total} 位夥伴，依產業小組排列。</p>
+<p style="color:var(--muted);margin:0">${esc(ORG_FULL)}收錄 ${total} 筆夥伴介紹，依產業小組排列。</p>
 <section><h2>產業小組</h2><ul class="chips">${groups.map(g => `<li><a href="${GROUP_DIR}/${encodeURIComponent(g.slug)}.html">${esc(groupLabel(g))}</a></li>`).join("")}</ul></section>
 ${body}
 </main>
@@ -425,6 +427,73 @@ ${foot("../", "./")}
 </body>
 </html>
 `;
+}
+
+function listing(entries){
+  return { "@type": "ItemList", numberOfItems: entries.length,
+    itemListElement: entries.map((entry, i) => ({ "@type": "ListItem", position: i + 1, ...entry })) };
+}
+
+function guidePage(id, { title, desc, entries, body }){
+  const url = SITE_BASE + "m/" + id + ".html";
+  const page = { "@type": "CollectionPage", "@id": url, url, name: title, description: desc,
+    inLanguage: "zh-Hant-TW", isPartOf: { "@id": WEBSITE_ID }, breadcrumb: { "@id": url + "#breadcrumb" } };
+  if(entries.length) page.mainEntity = listing(entries);
+  const crumbs = breadcrumb(url + "#breadcrumb", [[brand + "會員名錄", SITE_BASE], [GUIDES[id], url]]);
+  const extra = ldScript([page, crumbs, ...siteNodes()]);
+  return `${head({ title, desc, url, image: SITE_BASE + "og-image.png", imageAlt: brand + "會員名錄", ogType: "website", icon: "../favicon.svg", styles: guideCss, extra })}
+<body>
+${topBar("../")}
+<main class="guide">
+<nav class="crumb" aria-label="專題導覽"><a href="../">會員名錄</a> · ${guideLinks("", id)}</nav>
+${body}
+</main>
+${foot("../", "./", id)}
+</body>
+</html>
+`;
+}
+
+// 首頁未載入腳本時也能逛名錄。一般瀏覽時 app.js 會接手主內容，頁尾保留專題導覽。
+function landingSections(groups){
+  const links = guideLinks("m/");
+  const entries = groups.map(g => ({ name: groupLabel(g), url: groupUrl(g) }));
+  const home = { "@type": "CollectionPage", "@id": SITE_BASE, url: SITE_BASE, name: brand + "會員名錄",
+    inLanguage: "zh-Hant-TW", isPartOf: { "@id": WEBSITE_ID }, mainEntity: listing(entries) };
+  const url = SITE_BASE + "visitor.html";
+  const visitor = { "@type": "WebPage", "@id": url, url, name: brand + "來賓參訪", inLanguage: "zh-Hant-TW",
+    description: `${brand}於${SITE.MEETING_TIME}舉行${SITE.MEETING_PLACE}，歡迎報名參訪。`,
+    isPartOf: { "@id": WEBSITE_ID }, breadcrumb: { "@id": url + "#breadcrumb" } };
+  const crumbs = breadcrumb(url + "#breadcrumb", [[brand + "會員名錄", SITE_BASE], ["來賓參訪", url]]);
+  const groupPath = g => "m/g/" + encodeURIComponent(g.slug) + ".html";
+  const preview = `<section class="hero">
+<h1>${esc(ORG_FULL)}會員名錄</h1>
+<p>瀏覽 ${groups.length} 個產業小組、${groups.reduce((n, g) => n + g.members.length, 0)} 筆夥伴介紹，查看專業與引薦需求。</p>
+<nav aria-label="分會專題">${links}</nav></section>
+${groups.map(g => `<section><h2><a href="${groupPath(g)}">${esc(groupLabel(g))}</a></h2>
+<p>${g.members.length ? g.members.map(m => `<a href="m/${encodeURIComponent(m.id)}.html">${esc([oneLine(m.name), oneLine(m.title)].filter(Boolean).join("・"))}</a>`).join("、") : "招募中：" + esc(seats(g).join("、"))}</p></section>`).join("\n")}`;
+  const chips = groups.map(g => `<a class="gchip" data-group="${esc(g.id)}" href="${groupPath(g)}"><span class="code">${esc(g.code)}</span><span class="name">${esc(g.name)}</span><span class="cnt">${g.members.length}</span><span class="seats">${esc(seats(g).join("、"))}</span></a>`);
+  return {
+    "index.html": { meta: ldScript([home, ...siteNodes()]).trim(), home: preview, links },
+    "visitor.html": {
+      meta: ldScript([visitor, crumbs, ...siteNodes()]).trim(), groups: chips.join("\n"), links,
+      count: String(groups.length), time: esc(SITE.MEETING_TIME), place: esc(SITE.MEETING_PLACE),
+      form: `<a class="cta-btn" id="cta-btn" href="${esc(SITE.VISITOR_FORM_URL || "#cta")}" target="_blank" rel="noopener"${SITE.VISITOR_FORM_URL ? "" : " hidden"}>我要報名參訪</a>`,
+    },
+  };
+}
+
+// 只替換明確標記的區段。若有漏標或重複，停止同步，不能安靜地留下舊名單。
+export function stampSections(html, sections){
+  for(const [id, text] of Object.entries(sections)){
+    const start = `<!-- directory:${id} -->`, end = `<!-- /directory:${id} -->`;
+    const from = html.indexOf(start), to = html.indexOf(end);
+    if(from < 0 || to < from || from !== html.lastIndexOf(start) || to !== html.lastIndexOf(end)){
+      throw new Error("靜態區塊缺失或重複：" + id);
+    }
+    html = html.slice(0, from + start.length) + text + html.slice(to);
+  }
+  return html;
 }
 
 /* sitemap 帶 image 擴充:成員照片可進 Google 圖片搜尋(搜姓名時常一起出現)。
@@ -438,6 +507,7 @@ function sitemap(groups){
     ...groups.map(g => ({ loc: groupUrl(g), lastmod: maxDay(g.members.map(m => day(m.updatedAt))) })),
     ...all.map(m => ({ loc: memberUrl(m), lastmod: day(m.updatedAt), image: isRemoteImage(m.image) ? imageUrl(m.image) : "" })),
     { loc: SITE_BASE + "visitor.html" },
+    ...Object.keys(GUIDES).map(id => ({ loc: SITE_BASE + "m/" + id + ".html" })),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
@@ -449,6 +519,7 @@ ${rows.map(r => `  <url><loc>${xmlEsc(r.loc)}</loc>${r.lastmod ? `<lastmod>${r.l
 /* id 直接拿來當檔名,所以只收安全字元:"../index" 這種值會讓 join() 跳出 m/,
    把產生出來的頁面寫進 repo 其他地方(例如蓋掉首頁)。Worker 已擋在入口,這裡再擋一次,
    涵蓋直接改 repo 的情況。"index" 也保留給成員一覽頁。 */
+const reserved = new Set(["index", ...Object.keys(GUIDES)]);
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function build(GROUPS, { hasThumb = defaultHasThumb, seo = SITE } = {}){
@@ -456,20 +527,23 @@ export function build(GROUPS, { hasThumb = defaultHasThumb, seo = SITE } = {}){
   const files = new Map();
   const groups = [];
   const slugs = new Set();
+  const ids = new Set(reserved);
   for(const g of GROUPS){
     const members = [];
     for(const m of g.members || []){
       if(!m.id){ console.warn("略過沒有 id 的成員:", m.name); continue; }
-      if(!ID_RE.test(String(m.id)) || m.id === "index"){
-        throw new Error(`成員 id 含不合法字元,拒絕產生分享頁:${JSON.stringify(m.id)}(${m.name})`);
+      const id = String(m.id).toLowerCase();
+      if(!ID_RE.test(String(m.id)) || ids.has(id)){
+        throw new Error(`成員 id 重複、使用保留名稱或含不合法字元，拒絕產生分享頁:${JSON.stringify(m.id)}(${m.name})`);
       }
+      ids.add(id);
       members.push(m);
     }
-    if(!members.length) continue;
+    if(!members.length && !seats(g).length) continue;
     /* 小組頁網址用組的 id(改組名、改代號都不會變,累積的連結與排名不會斷);沒有 id 才退回代號 */
     let slug = [g.id, g.code].map(clean).find(s => ID_RE.test(s)) || "group" + (groups.length + 1);
-    while(slugs.has(slug)) slug += "-2";
-    slugs.add(slug);
+    while(slugs.has(slug.toLowerCase())) slug += "-2";
+    slugs.add(slug.toLowerCase());
     groups.push({ ...g, slug, members });
   }
   const ctx = { hasThumb, groups };
@@ -481,13 +555,21 @@ export function build(GROUPS, { hasThumb = defaultHasThumb, seo = SITE } = {}){
     files.set(`${GROUP_DIR}/${g.slug}.html`, groupPage(g, ctx));
   }
   files.set("index.html", indexPage(groups, ctx));
-  return { files, sitemap: sitemap(groups), count };
+  const guides = guideContent(groups, (m, href, code, service) => personCard(m, href, { hasThumb, imgUp: "../", code, service }));
+  for(const [id, guide] of Object.entries(guides)) files.set(id + ".html", guidePage(id, guide));
+  return { files, sitemap: sitemap(groups), count, sections: landingSections(groups) };
 }
 
 if(process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]){
   const src = readFileSync(join(ROOT, "data.js"), "utf8");
   const GROUPS = new Function(src + ";return GROUPS;")();
-  const { files, sitemap: xml, count } = build(GROUPS);
+  const { files, sitemap: xml, count, sections } = build(GROUPS);
+  const pages = Object.entries(sections).map(([file, slots]) => {
+    const path = join(ROOT, file);
+    const before = readFileSync(path, "utf8");
+    return { path, before, after: stampSections(before, slots) };
+  });
+  for(const { path, before, after } of pages) if(before !== after) writeFileSync(path, after);
   mkdirSync(join(OUT_DIR, GROUP_DIR), { recursive: true });
   for(const [f, html] of files) writeFileSync(join(OUT_DIR, f), html);
   writeFileSync(join(ROOT, "sitemap.xml"), xml);
@@ -499,5 +581,5 @@ if(process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]){
       if(f.endsWith(".html") && !files.has(rel)){ unlinkSync(join(OUT_DIR, rel)); removed++; }
     }
   }
-  console.log(`已產生 ${count} 頁成員介紹頁、${[...files.keys()].filter(f => f.startsWith(GROUP_DIR + "/")).length} 頁產業小組頁、成員一覽(m/)與 sitemap.xml,清除 ${removed} 頁失效頁。`);
+  console.log(`已產生 ${count} 頁成員介紹頁、${[...files.keys()].filter(f => f.startsWith(GROUP_DIR + "/")).length} 頁產業小組頁、成員一覽、三份專題、首頁與來賓頁靜態區塊及 sitemap.xml，清除 ${removed} 頁失效頁。`);
 }

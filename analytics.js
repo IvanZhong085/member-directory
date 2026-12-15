@@ -51,14 +51,15 @@
   function currentMember(){
     var h = location.hash.match(/^#\/member\/([^/?#]+)/);
     if(h) return decodeURIComponent(h[1]);
-    var p = location.pathname.match(/\/m\/([^/]+)\.html$/);   // m/<id>.html 夥伴頁
-    return p && p[1] !== "index" ? decodeURIComponent(p[1]) : "";
+    // 專題也在 m/，由產生器明確標出夥伴頁，避免把專題名稱當成會員編號。
+    return (me && me.getAttribute("data-member")) || "";
   }
   function isSearch(){ return location.hash.indexOf("#/search/") === 0; }
   var lastLoc = "";
   function sendPageView(){
     var loc = location.origin + location.pathname;
-    var route = location.hash.replace(/^#\/?/, "");
+    // 只把名錄路由當換頁，專題的段落連結與報名區錨點仍是同一頁。
+    var route = /^#\/(member|group|food)(\/|$)/.test(location.hash) ? location.hash.slice(2) : "";
     if(route){
       loc = location.origin + location.pathname.replace(/index\.html$/, "") + route.replace(/[?#].*$/, "");
     }

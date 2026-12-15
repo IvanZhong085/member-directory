@@ -335,6 +335,11 @@ try {
       assert.equal(links.length, unique.size);
       assert.equal(count, links.length + await page.locator(".seat-card").count());
       assert.ok((await page.locator(".search-nudge b").textContent()).includes(links.length + " 位"));
+      for(const card of await page.locator(".seat-card").all()){
+        const params = new URL(await card.locator(".seat-cta").getAttribute("href"), page.url()).searchParams;
+        assert.equal(params.get("seat"), await card.locator(".seat-name").textContent());
+        assert.ok(!params.has("q"));
+      }
       await page.goBack();
       await chip.waitFor();
     }
@@ -384,7 +389,7 @@ try {
     assert.equal(await foodCount(), original);
     await page.click('[data-act="open-pack"]');
     await page.waitForSelector("dialog.pad.pad-draw[open]");
-    ok(true, "點擊「再抽一包從缺專業」可重新開啟開卡包對話框");
+    ok(true, "點擊「抽專業卡包」可重新開啟卡包對話框");
     await page.keyboard.press("Escape");
 
     // 2. 點擊「餐飲」驗證三層搜尋對接結果與高亮命中片段
@@ -426,6 +431,27 @@ try {
     await page.waitForFunction(() => /報名成功/.test(document.getElementById("cta-msg")?.textContent || ""));
     ok(visitorPayloads.length === 1 && visitorPayloads[0].referrer.includes("想認識 " + firstMember.name), "參訪表單送出時把想認識對象併入 referrer 欄位");
     ok(!(await page.locator("#next-steps").textContent()).includes("記得跟"), "未手填引薦人時，完成頁不誤顯示聯絡引薦人步驟");
+
+    // 5. 真正按席次連結送出到上方的攔截器，驗證接待端收到的備註，不提交正式報名。
+    await page.goto(base + "/m/recruiting.html");
+    const opening = page.locator(".openings a").first();
+    if(await opening.count()){
+      const params = new URL(await opening.getAttribute("href"), page.url()).searchParams;
+      const code = BASE_GROUPS.find(g => g.id === params.get("g")).code;
+      const name = await opening.textContent();
+      await opening.click();
+      await page.waitForSelector("#cta-form:not([hidden])");
+      await page.fill("#v-name", "測試來賓");
+      await page.fill("#v-phone", "0912345678");
+      await page.fill("#v-line", "test_guest");
+      await page.fill("#v-job", name);
+      await page.fill("#v-ref", "測試引薦人");
+      await page.click("#cta-submit");
+      await page.waitForFunction(() => /報名成功/.test(document.getElementById("cta-msg")?.textContent || ""));
+      ok(visitorPayloads.length === 2 && visitorPayloads[1].referrer === "測試引薦人｜參訪席次：" + code + "・" + name,
+         "來賓報名保留手填引薦人及感興趣的席次，不誤記成找供應商");
+      assert.doesNotMatch(await page.locator("#next-steps").textContent(), /參訪席次/);
+    }
 
     ok(errors.length === 0, "第二批全流程無頁面錯誤：" + errors.join(" | "));
     await ctx.close();

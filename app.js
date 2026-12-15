@@ -46,7 +46,7 @@
   const memberById = new Map();
   const memberIndex = [];
   // 用可見組別代碼選夥伴，不依賴小組排序、姓名或介紹裡有哪些關鍵字。
-  const foodCodes = new Set(["A1", "A2", "B1", "B2"]);
+  const foodCodes = new Set(SITE.FOOD_GROUP_CODES);
   const foodGroups = [];
   const viewCache = new Map();
   let TOTAL_MEMBERS = 0;
@@ -446,12 +446,12 @@
         </div>
         <div class="hero-sub-actions anim" style="--i:3">
           <a class="hero-pill hero-pill-visitor" href="visitor.html">${I.ticket} 我是來賓・報名參訪</a>
-          ${canDrawPack ? `<button class="hero-pill hero-pill-pack" type="button" data-act="open-pack">${I.spark} 再抽一包從缺專業</button>` : ""}
+          ${canDrawPack ? `<button class="hero-pill hero-pill-pack" type="button" data-act="open-pack" aria-haspopup="dialog">${I.spark} 抽專業卡包</button>` : ""}
           ${fbUrl ? `<a class="hero-pill hero-pill-fb" href="${esc(fbUrl)}" target="_blank" rel="noopener noreferrer">${I.facebook} Facebook 粉專</a>` : ""}
         </div>
         <div class="hero-stats anim" style="--i:4">
           <div class="stat"><div class="stat-num">${GROUPS.length}</div><div class="stat-label">專業分組</div></div>
-          <div class="stat"><div class="stat-num">${TOTAL_MEMBERS}</div><div class="stat-label">位成員</div></div>
+          <div class="stat"><div class="stat-num">${TOTAL_MEMBERS}</div><div class="stat-label">夥伴介紹</div></div>
           ${siteViews === "failed" ? "" : `<div class="stat" id="stat-views"><div class="stat-num">${typeof siteViews === "number" ? fmtNum(siteViews) : "…"}</div><div class="stat-label">累計瀏覽</div></div>`}
         </div>
         ${radarItems.length ? `
@@ -927,7 +927,7 @@
               <div class="seat-card">
                 <div class="seat-name">${esc(s.seat)}</div>
                 <div class="seat-group">${esc(s.g.code)}・${esc(s.g.name)} 正在找這個專業</div>
-                <a class="seat-cta" href="visitor.html?g=${encodeURIComponent(s.g.id)}&q=${qParam}">${I.ticket} 我是這個專業,我要參訪</a>
+                <a class="seat-cta" href="visitor.html?g=${encodeURIComponent(s.g.id)}&amp;seat=${encodeURIComponent(s.seat)}#cta">${I.ticket} 我是這個專業,我要參訪</a>
               </div>`;
         });
         html += `

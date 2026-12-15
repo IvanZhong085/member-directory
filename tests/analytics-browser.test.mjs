@@ -108,13 +108,13 @@ try {
     await context.close(); passed++;
   }
 
-  // 4. m/ 夥伴頁(產生器寫 data-ga4)也能送,member_id 取自檔名
+  // 4. m/ 夥伴頁(產生器寫 data-ga4)也能送,member_id 取自頁面標記
   {
     const { context, page, errors } = await fresh();
     await page.goto(base + "/index.html");
     const id = await firstMemberId(page);
     await page.route(base + "/m/" + id + ".html", r => r.fulfill({ contentType: "text/html",
-      body: `<!doctype html><html><head><title>x</title><script src="../analytics.js?v=1" data-ga4="G-TEST1234" defer></script></head><body><a href="https://example.com/">site</a></body></html>` }));
+      body: `<!doctype html><html><head><title>x</title><script src="../analytics.js?v=2" data-ga4="G-TEST1234" data-member="${id}" defer></script></head><body><a href="https://example.com/">site</a></body></html>` }));
     await page.goto(base + "/m/" + encodeURIComponent(id) + ".html");
     await page.waitForTimeout(200);
     const pv = (await events(page)).filter(e => e.name === "page_view");
@@ -123,6 +123,21 @@ try {
     await page.click("a");
     const wc = (await events(page)).filter(e => e.name === "website_click");
     assert.equal(wc.length, 1); assert.equal(wc[0].params.link_domain, "example.com"); assert.equal(wc[0].params.member_id, id);
+    assert.deepEqual(errors, []);
+    await context.close(); passed++;
+  }
+
+  // 專題和段落錨點不能誤計成會員或多筆瀏覽。
+  {
+    const { context, page, errors } = await fresh();
+    await page.goto(base + "/m/food.html");
+    await page.waitForTimeout(150);
+    await page.locator('a[href="#guide"]').first().click();
+    await page.waitForTimeout(150);
+    const views = (await events(page)).filter(e => e.name === "page_view");
+    assert.equal(views.length, 1);
+    assert.equal(views[0].params.page_location, base + "/m/food.html");
+    assert.equal(views[0].params.member_id, undefined);
     assert.deepEqual(errors, []);
     await context.close(); passed++;
   }
