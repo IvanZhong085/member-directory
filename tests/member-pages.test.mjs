@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "../tools/build-member-pages.mjs";
+import { build, stampSections } from "../tools/build-member-pages.mjs";
 import SITE from "../site-config.js";
+import { seats } from "../tools/directory-text.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let n = 0;
@@ -25,9 +26,9 @@ const groups = [{
 const { files, sitemap, count } = build(groups);
 const p1 = files.get("z_m1.html"), p2 = files.get("z_m2.html");
 
-test("每位成員一頁 + 每組一頁 + 一覽頁", () => {
+test("每位成員一頁 + 每組一頁 + 一覽頁 + 三個分會專題", () => {
   assert.equal(count, 2);
-  assert.deepEqual([...files.keys()].sort(), ["g/Z9.html", "index.html", "z_m1.html", "z_m2.html"]);
+  assert.deepEqual([...files.keys()].sort(), ["bni-yunlin.html", "food.html", "g/Z9.html", "index.html", "recruiting.html", "z_m1.html", "z_m2.html"]);
 });
 
 test("可被索引、canonical 指向自己、不自動跳轉", () => {
@@ -44,7 +45,7 @@ test("名字出現在 title、h1、description,內容是伺服器端 HTML", () =
   // 標題 = 姓名｜專業｜公司(省略「有限公司」省空間)｜分會:搜行業、搜公司都對得上
   assert.match(p1, new RegExp(`<title>王小明｜水電 工程｜小明&lt;水電&gt;｜(?:[^｜<]+・)?${SITE.ORG_NAME}</title>`));
   assert.match(p1, /<h1>王小明<\/h1>/);
-  assert.match(p1, /<meta name="description" content="王小明｜小明&lt;水電&gt;有限公司負責人。專精水電 工程。服務項目：冷氣安裝、配電、修繕。/);
+  assert.match(p1, /<meta name="description" content="王小明｜小明&lt;水電&gt;有限公司負責人。專精水電 工程。BNI 雲林・雲榮鑽石分會 Z9・測試組夥伴。服務項目：冷氣安裝、配電、修繕。/);
   assert.match(p1, /<li>冷氣安裝<\/li><li>配電<\/li><li>修繕<\/li>/);
   assert.match(p1, /資料正在向本人確認中/);
   assert.match(p1, /<span class="badge">組長<\/span>/);
@@ -138,9 +139,9 @@ test("小組頁網址用組 id(改代號不會斷),沒有 id 才用代號;同 sl
 
 test("GA4:留空不輸出任何 script;填了只載入 analytics.js 並帶 ID,路徑依層級正確;不合法 ID 不輸出", () => {
   const on = build(groups, { seo: { AREA: "", GA4_ID: "G-TEST1234" } }).files;
-  assert.match(on.get("z_m1.html"), /<script src="\.\.\/analytics\.js\?v=1" data-ga4="G-TEST1234" defer><\/script>/);
+  assert.match(on.get("z_m1.html"), /<script src="\.\.\/analytics\.js\?v=2" data-ga4="G-TEST1234" data-member="z_m1" defer><\/script>/);
   const gp = [...on.keys()].find(k => k.startsWith("g/"));
-  assert.match(on.get(gp), /<script src="\.\.\/\.\.\/analytics\.js\?v=1" data-ga4="G-TEST1234" defer>/);
+  assert.match(on.get(gp), /<script src="\.\.\/\.\.\/analytics\.js\?v=2" data-ga4="G-TEST1234" defer>/);
   for(const html of on.values()) assert.doesNotMatch(html.replace(/<script src="(\.\.\/)+analytics\.js[^>]*><\/script>/g, ""), /<script src=/);
   const bad = build(groups, { seo: { AREA: "", GA4_ID: 'G-1"><script>' } }).files;
   for(const html of bad.values()) assert.doesNotMatch(html, /analytics\.js|data-ga4/);
@@ -174,7 +175,7 @@ test("sitemap 列出首頁、一覽頁、小組頁與每位成員,lastmod 與照
 test("site-config 的 AREA 填了才出現在標題、描述與分會資料(不替個別夥伴猜地址)", () => {
   const out = build(groups, { seo: { AREA: "雲林", ORG_ALIASES: ["BNI 測試分會"], FACEBOOK_URL: "https://www.facebook.com/profile.php?id=100076164792526" } }).files;
   const page = out.get("z_m1.html");
-  assert.match(page, new RegExp(`<title>[^<]*｜雲林・${SITE.ORG_NAME}</title>`));
+  assert.match(page, new RegExp(`<title>[^<]*｜BNI 雲林・${SITE.ORG_NAME}</title>`));
   assert.match(page, /<meta name="description" content="[^"]*雲林・/);
   assert.match(page, /<a href="https:\/\/www\.facebook\.com\/profile\.php\?id=100076164792526" target="_blank" rel="noopener noreferrer">Facebook 粉專<\/a>/);
   const org = graph(page).byType("Organization");
@@ -190,13 +191,14 @@ test("site-config 的 AREA 填了才出現在標題、描述與分會資料(不�
 /* 只用 schema.org 真的有、且掛在正確型別上的屬性(2026-12 對照 schemaorg-current-https.jsonld 驗過)。
    新增屬性時先到 https://validator.schema.org 確認,再加進這張表。 */
 const SCHEMA_OK = {
+  WebPage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb"],
   ProfilePage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb", "mainEntity", "primaryImageOfPage", "dateModified"],
   CollectionPage: ["url", "name", "description", "inLanguage", "isPartOf", "breadcrumb", "mainEntity", "dateModified"],
   Person: ["name", "url", "description", "memberOf", "image", "jobTitle", "hasOccupation", "worksFor", "knowsAbout"],
   Occupation: ["name", "skills"],
-  Organization: ["name", "url", "alternateName", "areaServed", "sameAs"],
+  Organization: ["name", "url", "alternateName", "areaServed", "sameAs", "logo", "image", "parentOrganization"],
   AdministrativeArea: ["name"],
-  WebSite: ["url", "name", "inLanguage", "publisher"],
+  WebSite: ["url", "name", "alternateName", "inLanguage", "publisher"],
   BreadcrumbList: ["itemListElement"],
   ItemList: ["numberOfItems", "itemListElement"],
   ListItem: ["position", "name", "item", "url"],
@@ -215,6 +217,7 @@ test("結構化資料只用 schema.org 合法的型別與屬性", () => {
   };
   const real = build(new Function(readFileSync(join(ROOT, "data.js"), "utf8") + ";return GROUPS;")(), { seo: { AREA: "某地", ORG_ALIASES: ["x"] } }).files;
   for(const [f, html] of [...files, ...real]) walk(graph(html).nodes, f);
+  for(const f of ["index.html", "visitor.html"]) walk(graph(readFileSync(join(ROOT, f), "utf8")).nodes, f);
 });
 
 test("不合法的 id 拒絕產生", () => {
@@ -222,13 +225,123 @@ test("不合法的 id 拒絕產生", () => {
   assert.throws(() => build([{ code: "X", name: "x", members: [{ id: "index", name: "撞名" }] }]));
 });
 
+test("專題頁保留成員與專業的界線，跨組只看服務與專業，資料更動時能重算", () => {
+  const roster = [
+    { id: "ga", code: "A2", name: "蔬果", members: [{ id: "ga_1", name: "測試甲", title: "其他" }] },
+    { id: "gb", code: "H", name: "營運", members: [
+      { id: "gb_1", name: "測試乙", title: "顧問", want: ["食品"], targets: ["冷鏈"], have: ["食品"] },
+      { id: "gb_2", name: "測試丙", title: "餐飲包材", services: ["醬料製作", "餐飲包材"], dataIssue: true },
+      { id: "gb_3", name: "測試丁", title: "設備", services: ["點餐系統"] },
+    ] },
+    { id: "gc", code: "Z", name: "測試組", members: [], recruiting: [" 外送 & 物流 ", "外送 & 物流", "", "</script>"] },
+  ];
+  const result = build(roster);
+  const food = result.files.get("food.html");
+  const entries = graph(food).byType("CollectionPage").mainEntity;
+  assert.equal(entries.numberOfItems, 3);
+  assert.deepEqual(entries.itemListElement.map(x => x.name), ["測試甲", "測試丙", "測試丁"]);
+  assert.doesNotMatch(food, /gb_1\.html/);
+  assert.match(food, /資料待本人確認/);
+  assert.equal((food.match(/href="gb_2\.html"/g) || []).length, 1);
+  const recruit = result.files.get("recruiting.html");
+  assert.equal(graph(recruit).byType("CollectionPage").mainEntity.numberOfItems, 2);
+  assert.match(recruit, /外送 &amp; 物流/);
+  assert.match(recruit, /&lt;\/script&gt;/);
+  assert.ok(result.files.has("g/gc.html"), "只招募的組也可以參訪");
+  assert.doesNotMatch(result.sections["index.html"].home, /<p><\/p>/);
+  assert.doesNotMatch(result.files.get("index.html"), /<ul class="people"><\/ul>/);
+  assert.match(result.sections["index.html"].home, /外送 &amp; 物流/);
+  roster[0].code = "D";
+  roster[1].members.length = 1;
+  roster[2].recruiting = [" ", ""];
+  const next = build(roster);
+  assert.doesNotMatch(next.files.get("food.html"), /href="g[ab]_\d\.html"/);
+  assert.doesNotMatch(next.files.get("recruiting.html"), /外送|href="#group-gc"/);
+  assert.ok(!next.files.has("g/gc.html"));
+});
+
+test("食品專題區分食材、包材、監控和門市服務，不把檢驗或軟體供應商當成食材商", () => {
+  const members = [
+    ["食品包材"], ["食品包裝"], ["食品檢驗"], ["軟體服務", "食品業 ERP"],
+    ["營養輔助食品批發"], ["食品加工"], ["資訊服務", "餐飲業 POS 系統"],
+    ["食品冷鏈監控"], ["食品業者顧問"], ["廣告印刷", "商品標籤彩色貼紙"],
+  ].map(([title, svc], i) => ({ id: "z_" + i, name: "測試" + i, title, services: svc ? [svc] : [] }));
+  const html = build([{ id:"z", code:"C", name:"其他", members }]).files.get("food.html");
+  const buckets = Object.fromEntries([...html.matchAll(/<section id="([^"]+)" class="suppliers">([\s\S]*?)<\/section>/g)]
+    .map(([,id,body]) => [id, [...body.matchAll(/href="z_(\d+)\.html"/g)].map(m => Number(m[1]))]));
+  assert.deepEqual(buckets, { packaging:[0,1,9], logistics:[7], store:[6], ingredients:[4,5] });
+  assert.match(html, /商品標籤彩色貼紙/);
+  assert.match(html, /冷鏈監控與倉儲規劃/);
+});
+
+test("專題名稱不會蓋掉夥伴頁，首頁區塊標記錯誤時中止同步", () => {
+  for(const id of ["food","Bni-yunlin","recruiting","Index"]){
+    assert.throws(() => build([{ members: [{ id }] }]), /保留名稱/);
+  }
+  assert.throws(() => build([{ members: [{ id:"n1" }, { id:"N1" }] }]), /重複/);
+  const page = "<!-- directory:home --><!-- /directory:home -->";
+  assert.throws(() => stampSections("", { home:"新" }), /缺失/);
+  assert.throws(() => stampSections(page + page, { home:"新" }), /重複/);
+  assert.ok(stampSections(page, { home:"$& $1" }).includes("$& $1"));
+});
+
+test("名錄與網站地圖逐頁對應，所有專題、成員與小組都能從真正的網址找到", () => {
+  const G = new Function(readFileSync(join(ROOT, "data.js"), "utf8") + ";return GROUPS;")();
+  const out = build(G);
+  const urls = [...out.sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
+  assert.equal(new Set(urls).size, urls.length);
+  assert.equal(urls.length, out.files.size + 2);
+  const home = out.sections["index.html"].home;
+  const visitor = out.sections["visitor.html"].groups;
+  const food = out.files.get("food.html");
+  const seatHtml = out.files.get("recruiting.html");
+  const visitorHTML = readFileSync(join(ROOT,"visitor.html"), "utf8");
+  for(const key of ['name="description"', 'property="og:description"']){
+    assert.ok(visitorHTML.split("<meta " + key)[1].split(">")[0].includes("瀏覽 " + out.count + " 筆夥伴介紹"));
+  }
+  for(const id of ["hero-total", "stat-members"]) assert.ok(visitorHTML.includes(`<b id="${id}">${out.count}</b>`));
+  const expected = G.flatMap(g => seats(g).map(s => [g.id, s]));
+  const actual = [...seatHtml.matchAll(/<a href="\.\.\/visitor\.html\?([^"]+)#cta">/g)].map(m => {
+    const p = new URLSearchParams(m[1].replaceAll("&amp;", "&"));
+    assert.ok(!p.has("q"));
+    return [p.get("g"),p.get("seat")];
+  });
+  assert.deepEqual(actual, expected);
+  for(const [file, html] of out.files){
+    const url = SITE.SITE_BASE + "m/" + (file === "index.html" ? "" : file);
+    assert.ok(urls.includes(url), file);
+    assert.ok(html.includes(`<link rel="canonical" href="${url}">`), file);
+    assert.equal((html.match(/<h1[ >]/g)||[]).length, 1, file);
+    assert.match(html, /<title>[^<]*BNI [^<]*雲林[^<]*<\/title>/);
+    assert.match(html, /BNI 雲榮鑽石分會/);
+    assert.match(html, /投嘉雲彰區域/);
+    assert.ok(!html.includes('noindex'));
+    const {byType} = graph(html);
+    assert.equal((byType("CollectionPage") || byType("ProfilePage")).url, url);
+    if(byType("ProfilePage")) assert.ok(html.includes(`data-member="${file.slice(0,-5)}"`));
+    else assert.ok(!html.includes("data-member="));
+  }
+  for(const g of G){
+    if(!g.members.length && !seats(g).length) continue;
+    for(const html of [home, visitor]) assert.ok(html.includes(`href="m/g/${g.id}.html"`));
+    for(const m of g.members){
+      assert.ok(home.includes(`href="m/${m.id}.html"`));
+      if(SITE.FOOD_GROUP_CODES.includes(g.code)) assert.ok(food.includes(`href="${m.id}.html"`));
+    }
+  }
+});
+
 test("repo 內的 m/ 與 sitemap.xml 跟 data.js 同步(有人改了資料沒重跑會擋下)", () => {
   const G = new Function(readFileSync(join(ROOT, "data.js"), "utf8") + ";return GROUPS;")();
   const out = build(G);
-  for(const [f, html] of out.files) assert.equal(readFileSync(join(ROOT, "m", f), "utf8"), html, `m/${f} 過期`);
+  for(const [f, html] of out.files) assert.equal(readFileSync(join(ROOT, "m", f), "utf8").replaceAll("\r\n","\n"), html, `m/${f} 過期`);
   const onDisk = [...readdirSync(join(ROOT, "m")), ...readdirSync(join(ROOT, "m", "g")).map(f => "g/" + f)].filter(f => f.endsWith(".html"));
   assert.deepEqual(onDisk.sort(), [...out.files.keys()].sort(), "m/ 裡有多餘或缺少的頁面");
-  assert.equal(readFileSync(join(ROOT, "sitemap.xml"), "utf8"), out.sitemap);
+  assert.equal(readFileSync(join(ROOT, "sitemap.xml"), "utf8").replaceAll("\r\n","\n"), out.sitemap);
+  for(const [file, slots] of Object.entries(out.sections)){
+    const raw = readFileSync(join(ROOT,file), "utf8").replaceAll("\r\n","\n");
+    assert.equal(stampSections(raw, slots), raw, file + " 內的靜態區塊過期");
+  }
 });
 
 console.log(`\n${n} 項全部通過`);

@@ -1,6 +1,6 @@
 /* 開站彈出廣告 — 內容全部讀 site-config.js 的 SITE.POPUP_AD,這支檔案不用動。
    設計原則(效能優先):
-   • 以 defer 載入,HTML 解析完就立刻顯示——不等成員照片下載完(window load),
+   • 以 defer 載入，手動抽卡與自動顯示時都能立即開啟——不等成員照片下載完(window load),
      照片多、手機網路慢時 load 會拖好幾秒,廣告就跟著晚出現。
    • 沒啟用、不在檔期、今天已看過 → 什麼都不建,零 DOM、零圖片下載。
    • 圖片只在真的要彈出時才下載。
@@ -440,9 +440,12 @@
   // 只在名錄首頁出現。別人分享的個人連結(#/member/…)、從 Google 個人頁按「在名錄中查看」、
   // 從參訪頁點進某一組(#/group/…)的人,是來找特定的人或組,廣告擋在前面只會礙事。
   if (!/^#?\/?$/.test(location.hash)) return;
-  if (!force && seen()) return;
+  if (!force && (cfg.autoOpen === false || seen())) return;
 
   // defer 腳本執行時 HTML 已解析完、名錄也已畫出,直接顯示;delayMs 只在想刻意晚一點時才設
   var delay = typeof cfg.delayMs === "number" ? cfg.delayMs : 0;
-  if (delay > 0) setTimeout(show, delay); else show();
+  if (delay > 0) setTimeout(function () {
+    if (/^#?\/?$/.test(location.hash)) show();
+  }, delay);
+  else show();
 })();

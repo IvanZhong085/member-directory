@@ -44,24 +44,18 @@ async function fresh(viewport = { width: 1280, height: 860 }) {
 const dialog = page => page.locator("dialog.pad");
 
 try {
-  // 1. 預設設定:一打開就出現,不等成員照片下載完;Esc 關閉;同一天重整不再出現
+  // 1. 首頁的按鈕不擋住名錄，圖片未下載也可手動抽卡。Esc 關閉後仍可再抽。
   {
     const { context, page, errors } = await fresh();
-    // 模擬手機慢網路:圖片一律卡住不回。廣告不能等圖片,也不能有固定延遲——
-    // HTML 解析完(DOMContentLoaded)後就要馬上出現。
     let releaseImages;
     const imagesHeld = new Promise(r => { releaseImages = r; });
     await page.route(/\.(jpe?g|png|webp|svg)(\?|$)/, async route => { await imagesHeld; route.continue().catch(() => {}); });
-    await page.addInitScript(() => {
-      new MutationObserver((_, obs) => {
-        if (document.querySelector("dialog.pad[open]")) { window.__adShownAt = performance.now(); obs.disconnect(); }
-      }).observe(document, { subtree: true, childList: true, attributes: true });
-    });
-    await page.goto(base + "/index.html", { waitUntil: "commit" });
+    await page.goto(base + "/index.html", { waitUntil: "domcontentloaded" });
+    const pack = page.getByRole("button", { name: "抽專業卡包" });
+    assert.equal(await dialog(page).count(), 0);
+    assert.ok(await page.locator("#search-input").isEditable());
+    await pack.click({ timeout: 3000 });
     await dialog(page).waitFor({ state: "visible", timeout: 3000 });
-    const lag = await page.evaluate(() =>
-      window.__adShownAt - performance.getEntriesByType("navigation")[0].domContentLoadedEventStart);
-    assert.ok(lag < 150, `廣告要在 HTML 解析完就立刻出現(實際晚了 ${Math.round(lag)}ms)`);
     releaseImages();
     assert.ok(await page.getByRole("dialog", { name: /朋友/ }).isVisible(), "對話框要有可朗讀的標題");
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "關閉廣告",
@@ -101,8 +95,11 @@ try {
     await page.screenshot({ path: join(out, "desktop.png") });
     await page.keyboard.press("Escape");
     await dialog(page).waitFor({ state: "detached" });
-    assert.equal(await page.evaluate(() => SITE.POPUP_AD.frequency), "always", "站長要求:每次進首頁都出現");
+    assert.equal(await page.evaluate(() => SITE.POPUP_AD.autoOpen), false);
+    assert.ok(await pack.evaluate(el => el === document.activeElement), "關閉後焦點回到抽卡入口");
     await page.reload();
+    assert.equal(await dialog(page).count(), 0);
+    await pack.click();
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
     await page.keyboard.press("Escape");
     await dialog(page).waitFor({ state: "detached" });
@@ -142,6 +139,8 @@ try {
   {
     const { context, page, errors } = await fresh({ width: 375, height: 667 });
     await page.goto(base + "/index.html");
+    assert.equal(await dialog(page).count(), 0);
+    await page.locator("[data-act=open-pack]").click();
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
     const box = await dialog(page).boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 375 && box.y >= 0 && box.y + box.height <= 667, "手機上要完整在畫面內");
@@ -174,21 +173,23 @@ try {
   }
 
   // 4. 分享的個人連結、分組連結(含 Google 個人頁「在名錄中查看」按鈕)不能被廣告擋住
-  popupOverride = null;
+  popupOverride = { enabled: true, id: "always-test", frequency: "always", title: "每次回首頁", text: "x" };
   for (const hash of ["#/member/g1_m1", "#/group/g1"]) {
     const { context, page, errors } = await fresh({ width: 390, height: 844 });
     await page.goto(base + "/index.html" + hash);
     await page.waitForLoadState("load");
     await page.waitForTimeout(500);
     assert.equal(await dialog(page).count(), 0, hash + " 不應出現廣告");
-    // 之後回到首頁仍會看到(因為還沒看過)
+    // 仍相容舊設定，指定每次自動開啟時要能重播
     await page.goto(base + "/index.html");
+    await dialog(page).waitFor({ state: "visible", timeout: 5000 });
+    await page.reload();
     await dialog(page).waitFor({ state: "visible", timeout: 5000 });
     assert.deepEqual(errors, []);
     await context.close();
   }
 
-  // 4b. daily / once:看過之後重新整理不再出現(always 由第 1 段涵蓋)
+  // 4b. daily / once:看過之後重新整理不再出現(always 由第 4 段涵蓋)
   for (const freq of ["daily", "once"]) {
     popupOverride = { enabled: true, id: "freq-" + freq, frequency: freq, title: "頻率測試", text: "x", delayMs: 0 };
     const { context, page, errors } = await fresh();

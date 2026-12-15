@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /* 把實際人數蓋進頁面上「寫死的數字」。
 
-   為什麼需要:來賓頁的 meta description 與 og:description 裡有「認識 93 位」這種
+   為什麼需要:來賓頁的 meta description 與 og:description 裡有「瀏覽 93 筆夥伴介紹」這種
    精確數字。頁面上看得到的地方有 JavaScript 會改成正確的,但**meta 標籤沒有** ——
    搜尋引擎與 LINE 預覽讀的就是 meta,於是分享出去的卡片一直停在舊數字。
-   另外行銷文案卡那句「93 位各行業的老闆」是純文字、沒有 id,JS 也不會動它。
+   依名錄筆數計算，不根據同名或公司推測是否為同一人。
 
    名錄本來就會長,所以這件事不該靠人記得手改。由同步 Action 在 build-data 之後跑。
 
@@ -23,10 +23,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /* 每一條 = 一個「這裡有個人數」的樣式。用前後文當錨點,不要去比對裸數字
    ——「93」在 CSS 或別的地方也可能出現,盲目取代會改壞不相干的東西。 */
 export const COUNT_SLOTS = [
-  { file: "visitor.html", re: /(認識 )\d+( 位可以互相引薦)/g,   what: "meta / og 的描述" },
+  { file: "visitor.html", re: /(<meta name="description" content="[^"]*瀏覽 )\d+( 筆夥伴介紹)/g, what: "meta 描述" },
+  { file: "visitor.html", re: /(<meta property="og:description" content="[^"]*瀏覽 )\d+( 筆夥伴介紹)/g, what: "分享預覽描述" },
   { file: "visitor.html", re: /(<b id="hero-total">)\d+(<\/b>)/g, what: "首屏那句話" },
   { file: "visitor.html", re: /(<b id="stat-members">)\d+(<\/b>)/g, what: "首屏數字卡" },
-  { file: "visitor.html", re: /(<p>)\d+( 位各行業的老闆)/g,      what: "「一次見到全產業」文案卡" },
 ];
 
 export function memberCount(dataJsText){
