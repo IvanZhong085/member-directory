@@ -45,7 +45,11 @@ export async function renderSingleOverview() {
       return page.evaluate(() => {
         const sheet = document.querySelector(".sheet"), box = sheet.getBoundingClientRect();
         const zoom = parseFloat(getComputedStyle(sheet).zoom) || 1;
-        const fonts = Object.fromEntries(["n", "company", "position"].map(s => [s, parseFloat(getComputedStyle(sheet.querySelector("." + s)).fontSize)]));
+        // 取各欄最小值，避免只有後段的長姓名或公司被縮小時漏報。
+        const fonts = Object.fromEntries(["n", "company", "position"].map(field => {
+          const cells = sheet.querySelectorAll("#grid ." + field);
+          return [field, Math.min(...Array.from(cells, el => parseFloat(getComputedStyle(el).fontSize)))];
+        }));
         return { width: box.width / zoom, height: box.height / zoom, fonts,
           at1000px: Object.fromEntries(Object.entries(fonts).map(([k,v]) => [k, v * zoom * 1000 / box.width])),
           at390px: Object.fromEntries(Object.entries(fonts).map(([k,v]) => [k, v * zoom * 390 / box.width])) };
@@ -118,7 +122,14 @@ export async function renderSingleOverview() {
     await page.locator(".sheet").evaluate(el => el.classList.remove("exporting"));
     assert.equal(columns.length, 5);
     assert.ok(after.width / after.height > 1.25, "完整單張必須是橫式，不得旋轉或拉伸直式圖: " + JSON.stringify(after));
-    for (const field of ["n", "company", "position"]) assert.ok(after.at1000px[field] / before.at1000px[field] > 1.8, "橫式相同顯示寬度仍明顯大於舊六欄字體");
+    // 六欄版會隨名單自動放大或縮小，倍數只供報告比較。
+    // 依 docs/public-groups-review.md 的設計寬度換算，圖幅變寬造成的縮字也要攔下。
+    for (const [field, minimum] of Object.entries({ n: 24, company: 20, position: 20 })) {
+      assert.ok(Number.isFinite(before.at1000px[field]) && before.at1000px[field] > 0, `六欄版 ${field} 字級無法量測`);
+      const size = after.fonts[field] * 2200 / after.width;
+      assert.ok(Number.isFinite(size) && size >= minimum,
+        `完整單張 ${field} 在 2200px 寬時最小字級為 ${size.toFixed(2)}px，應至少 ${minimum}px`);
+    }
     const jpg = await download("#btn-jpg", "public-single-overview.jpg");
     const png = await download("#btn-png", "public-single-overview.png");
     const dimensions = await page.evaluate(src => new Promise(resolve => {
