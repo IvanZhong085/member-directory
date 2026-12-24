@@ -50,8 +50,11 @@ try{
  assert.equal(await position.inputValue(),m.companyPosition);
  assert.equal(await card.locator('[data-f="title"]').inputValue(),title);
  await position.fill(role);await position.blur();await page.locator('#btn-save').click();
- await page.waitForFunction(([id,role])=>JSON.parse(localStorage.getItem('member-directory-draft-v2:all')||'null')?.data?.flatMap(g=>g.members).find(m=>m.id===id)?.companyPosition===role,[m.id,role]);
- await page.reload();await card.waitFor();assert.equal(await position.inputValue(),role);
+ await page.waitForFunction(([id,role])=>JSON.parse(sessionStorage.getItem('member-directory-draft-v2:all:Local%20Test')||'null')?.data?.flatMap(g=>g.members).find(m=>m.id===id)?.companyPosition===role,[m.id,role]);
+ await page.reload();await card.waitFor();
+ // 重新整理後先顯示公開快取，伺服器讀取完成才復原該帳戶的草稿。
+ await page.waitForFunction(()=>!document.body.classList.contains('adm-syncing')&&document.querySelector('#draft-banner.show'));
+ assert.equal(await position.inputValue(),role);
  await card.screenshot({path:join(out,'admin-role-field.png')});
  const waiting=page.waitForEvent('download');await page.locator('#btn-export').click();
  const download=await waiting;await download.saveAs(join(out,'admin-backup-test.js'));

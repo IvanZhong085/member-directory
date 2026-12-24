@@ -17,7 +17,7 @@ import path from "node:path";
 import vm from "node:vm";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { FakeGitHub, FakeR2, FakeKV, loadWorker, blobShaOf } from "./github-model.mjs";
+import { jpegFixture, pngFixture, TEST_ACCOUNTS, FakeGitHub, FakeR2, FakeKV, loadWorker, blobShaOf } from "./github-model.mjs";
 import * as CASES from "./member-update-cases.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -75,7 +75,7 @@ function world(o = {}){
   const env = Object.assign({
     GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
     ALLOWED_ORIGIN:"https://ivanzhong085.github.io",
-    SESSION_SECRET:SS, INTAKE_SECRET:"s3cret",
+    ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET:SS, INTAKE_SECRET:"s3cret",
     RATE_LIMIT:kv, PENDING_IMAGES:r2,
   }, o.env || {});
   return { gh, r2, kv, env };
@@ -139,11 +139,11 @@ const fromLink = (pv, name, over = {}) => ({
   changes: Object.fromEntries(FIELDS.map(f => [f, Object.prototype.hasOwnProperty.call(over, f) ? over[f] : (pv[f] || "")])),
 });
 
-const sOwner  = await W.makeSession(SS, { name:"owner", role:"owner", group:"" });
-const sA1     = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" });
-const sB1     = await W.makeSession(SS, { name:"b1", role:"leader", group:"B1" });
-const sA9     = await W.makeSession(SS, { name:"a9", role:"leader", group:"A9" });
-const sViewer = await W.makeSession(SS, { name:"v", role:"viewer", group:"" });
+const sOwner  = await W.makeSession(SS, { name:"owner", role:"owner", group:"" }, "fixture");
+const sA1     = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" }, "fixture");
+const sB1     = await W.makeSession(SS, { name:"b1", role:"leader", group:"B1" }, "fixture");
+const sA9     = await W.makeSession(SS, { name:"a9", role:"leader", group:"A9" }, "fixture");
+const sViewer = await W.makeSession(SS, { name:"v", role:"viewer", group:"" }, "fixture");
 
 /* ══ 0 ══ canon / 雜湊:Worker 與 admin-logic.js 必須逐字相同 */
 hr("⓪ canon / 雜湊:Worker 與 admin-logic 用同一份共用測資");
@@ -467,7 +467,7 @@ hr("⑭ /member-update-apply 正常:只改勾選的欄位");
       Number.isFinite(Date.parse(after.updatedAt)));
   chk("R2 物件被刪", reqKeys(w).length === 0);
   const msg = (w.gh.commits.get(w.gh.head) || {}).message;
-  chk("commit 訊息格式", msg === "夥伴資料更新：曾俊凱（A1・a1）", msg);
+  chk("commit 訊息省略姓名與編輯帳號", msg === "夥伴資料更新：A1", msg);
   chk("子請求 ≤ 50(組長)", r._cost <= 50, r._cost + " 個");
 }
 
@@ -1024,7 +1024,7 @@ hr("㊴ /member-update-drop-batch");
 /* ══ 照片 ══════════════════════════════════════════════════════════════════
    測試用的照片是「可列印 ASCII」的位元組:假 GitHub 把 blob 當 UTF-8 字串存,
    非 ASCII 會失真,就沒辦法逐位元組比對寫進 repo 的圖檔。seed 不同 → 內容與 sha256 不同。 */
-const imgBytes = (seed, n = 600) => Buffer.from(Array.from({ length:n }, (_, i) => 32 + ((i * 7 + seed * 13) % 95)));
+const imgBytes = (seed, n = 600) => jpegFixture(Buffer.from(Array.from({ length:n }, (_, i) => 32 + ((i * 7 + seed * 13) % 95))));
 const dataUrl = (bytes, mime = "image/jpeg") => "data:" + mime + ";base64," + Buffer.from(bytes).toString("base64");
 const IMG = (seed, n, mime) => dataUrl(imgBytes(seed, n), mime);
 const shaOf = b => crypto.createHash("sha256").update(b).digest("hex");
@@ -1278,7 +1278,7 @@ hr("㊺ /member-update-photo:權限同 get、key 一律從請求 JSON 查、標�
 hr("㊻ 套用照片:replace / append / skip,和組檔同一個 commit");
 {
   const w = world();
-  const I = imgBytes(1), C = imgBytes(2), P = [imgBytes(3), imgBytes(4, 500)];
+  const I = imgBytes(1), C = imgBytes(2), P = [imgBytes(3), imgBytes(4, 500)].map(pngFixture);
   const a = await submit(w, { changes:{ company:"照片也換" }, photos:{ image: dataUrl(I), card: dataUrl(C), products: P.map(x => dataUrl(x, "image/png")) } });
   const allKeys = [keyOf(a.uid)].concat(imgKeysOf(w, a.uid));
   const n0 = commitsWith(w, "夥伴資料更新").length;
@@ -1293,7 +1293,7 @@ hr("㊻ 套用照片:replace / append / skip,和組檔同一個 commit");
       m.company === "照片也換" && m.lastUpdateFrom === a.uid, brief(m));
   const files = w.gh.files();
   chk("★ 圖檔寫進 images/,內容和夥伴送來的一樣", [[m.image, I], [m.card, C], [m.products[0], P[0]], [m.products[1], P[1]]]
-      .every(([n, b]) => files.get("images/" + n) === b.toString("latin1")));
+      .every(([n, b]) => b.equals(files.get("images/" + n))));
   chk("只有一個 commit(照片和組檔在同一個)", commitsWith(w, "夥伴資料更新").length - n0 === 1);
   const dels = r._r2.filter(c => c.op === "delete");
   chk("★ 成功後一次 delete:請求 + 4 張照片", dels.length === 1 && Array.isArray(dels[0].key) &&
@@ -1442,8 +1442,9 @@ hr("㊾ 7 張照片的子請求預算:組長 2 輪、總管理員 3 輪;每一�
       const wantErr = mode === "stale_base" ? "stale_base" : "busy_retry_later";
       chk(`★ ${label}、每一輪都 ${mode} → ${wantRounds} 輪(${rounds})、${wantErr}、子請求 ${r._cost} ≤ 50、已解鎖`,
           r._status === 409 && r.error === wantErr && rounds === wantRounds && r._cost <= 50 && stateOf(w, a.uid) === "open", brief(r));
-      chk(`  ${label}・${mode}:照片 get 7 次、blob 只建 7 個(各輪共用 blobCache)`,
-          r._r2.filter(c => c.op === "get").length === 8 && blobs === 7, `get ${r._r2.filter(c => c.op === "get").length - 1}、blob ${blobs}`);
+      const expectedBlobs = mode === "stale_base" ? 0 : 7;
+    chk(`  ${label}・${mode}:照片讀取 7 次，版本過期不傳圖，提交重試只傳一次`,
+          r._r2.filter(c => c.op === "get").length === 8 && blobs === expectedBlobs, `get ${r._r2.filter(c => c.op === "get").length - 1}、blob ${blobs}`);
     }
   }
   /* 靜態上限:用 worst case 的公式算一次(每個 GitHub 讀取都走 >1MB 的兩段式、組長代號檢查與 _index 不變式都讀兩次)。 */

@@ -8,15 +8,15 @@
                         否則 GA 會把所有夥伴內頁都算成同一個「首頁」。
    • engaged_3min       同一個分頁裡,畫面在前景累計滿 3 分鐘(跨頁累加)——每次造訪最多一次。
                         到 GA4 把它標成「關鍵事件」,就能直接看到「看超過 3 分鐘的人數」。
-   • view_search_results 在名錄搜尋(停手 1.5 秒才送,打字過程不重複算)
+   • view_search_results 只統計搜尋次數，不傳關鍵字
    • website_click      點夥伴的公司網站
    • save_contact       存入通訊錄
    • share              複製連結 / 原生分享 / QR / 貼文卡
-   • visitor_intent     點「報名參訪」連結;報名真的送出成功則送 generate_lead(visitor.html)
+   • visitor_intent     點「報名參訪」連結。報名頁和後台不載入分析程式
    • ad_line_share      彈出廣告的「我認識!傳 LINE」
 
    不想把自己算進去(例如每天開後台檢查的組長):網址加 ?notrack 一次,這台瀏覽器之後都不再送;
-   加 ?track 可恢復。 */
+   可在隱私與資料使用頁按鈕恢復。 */
 (function(){
   "use strict";
   var me = document.currentScript;
@@ -24,34 +24,59 @@
   var id = (me && me.getAttribute("data-ga4")) || (typeof SITE !== "undefined" && SITE && SITE.GA4_ID) || "";
   if(!/^G-[A-Z0-9]{4,20}$/.test(id)) return;
 
+  if(/\/(?:visitor|admin|privacy)\.html$/i.test(location.pathname)) return;
+  if(navigator.globalPrivacyControl === true || navigator.doNotTrack === "1") return;
   var NOTRACK = "md_notrack";
   try{
     var q = location.search;
-    if(/[?&]notrack(=|&|$)/.test(q)) localStorage.setItem(NOTRACK, "1");
-    else if(/[?&]track(=|&|$)/.test(q)) localStorage.removeItem(NOTRACK);
+    if(/[?&]notrack(=|&|$)/.test(q)){ localStorage.setItem(NOTRACK, "1"); return; }
     if(localStorage.getItem(NOTRACK) === "1") return;
-  }catch(e){ /* 私密模式等讀不到 storage:照常追蹤 */ }
+  }catch(e){ return; }
 
+  // 任意連結不能重新開啟已關閉的追蹤。另一分頁選擇停用時，本頁也立即停止。
+  window.addEventListener("storage",function(e){
+    if(e.key === NOTRACK && e.newValue === "1") window["ga-disable-" + id] = true;
+  });
   window.dataLayer = window.dataLayer || [];
   function gtag(){ window.dataLayer.push(arguments); }
   window.gtag = gtag;
   gtag("js", new Date());
   /* 自己送 page_view(見下方),才能把 #/member/<id> 換成看得懂的路徑 */
-  gtag("config", id, { send_page_view: false });
+  // 每一個事件都沿用去除查詢參數、片段及姓名的頁面資訊。
+  var plainPath = location.origin + location.pathname;
+  var source = "";
+  try{ if(document.referrer) source = new URL(document.referrer).origin + "/"; }catch(e){}
+  gtag("config", id, {
+    send_page_view:false, page_location:plainPath, page_referrer:source, page_title:"雲榮會員名錄",
+    allow_google_signals:false, allow_ad_personalization_signals:false,
+  });
   var s = document.createElement("script");
   s.async = true;
+  s.referrerPolicy = "no-referrer";
   s.src = "https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(id);
   document.head.appendChild(s);
 
   /* 給其他頁面程式用的單一入口(沒裝 GA 時不存在,呼叫端要先檢查) */
-  function track(name, params){ try{ gtag("event", name, params || {}); }catch(e){} }
-  window.mdTrack = track;
+  function track(name, params){
+    if(window["ga-disable-" + id]) return;
+    var fields = Object.assign({page_location:lastLoc || plainPath, page_title:"雲榮會員名錄", page_referrer:source}, params);
+    try{ gtag("event", name, fields); }catch(e){}
+  }
 
   /* ── 頁面瀏覽 ─────────────────────────────────────────── */
+  function knownRoute(){
+    var h = location.hash.match(/^#\/(member|group|food)(?:\/([A-Za-z0-9_-]{1,64}))?$/);
+    if(!h || typeof GROUPS === "undefined" || !Array.isArray(GROUPS)) return "";
+    if(h[1] === "food" && !h[2]) return "food";
+    if(!h[2]) return "";
+    var known = GROUPS.some(function(g){
+      return h[1] === "member" ? g.members.some(function(m){ return m.id === h[2]; }) : g.id === h[2];
+    });
+    return known ? h[1] + "/" + h[2] : "";
+  }
   function currentMember(){
-    var h = location.hash.match(/^#\/member\/([^/?#]+)/);
-    if(h) return decodeURIComponent(h[1]);
-    // 專題也在 m/，由產生器明確標出夥伴頁，避免把專題名稱當成會員編號。
+    var route = knownRoute();
+    if(route.startsWith("member/")) return route.slice(7);
     return (me && me.getAttribute("data-member")) || "";
   }
   function isSearch(){ return location.hash.indexOf("#/search/") === 0; }
@@ -59,30 +84,28 @@
   function sendPageView(){
     var loc = location.origin + location.pathname;
     // 只把名錄路由當換頁，專題的段落連結與報名區錨點仍是同一頁。
-    var route = /^#\/(member|group|food)(\/|$)/.test(location.hash) ? location.hash.slice(2) : "";
+    var route = knownRoute();
     if(route){
       loc = location.origin + location.pathname.replace(/index\.html$/, "") + route.replace(/[?#].*$/, "");
     }
     if(loc === lastLoc) return;
     lastLoc = loc;
-    var params = { page_location: loc, page_title: document.title };
+    var params = { page_location: loc, page_title: currentMember() ? "雲榮夥伴介紹" : "雲榮會員名錄" };
     var mid = currentMember();
     if(mid) params.member_id = mid;
     track("page_view", params);
   }
   var searchTimer = null;
   function onRoute(){
+    clearTimeout(searchTimer);
     if(isSearch()){
-      clearTimeout(searchTimer);
       searchTimer = setTimeout(function(){
-        var term = "";
-        try{ term = decodeURIComponent(location.hash.slice("#/search/".length)); }catch(e){}
-        if(term) track("view_search_results", { search_term: term.slice(0, 100) });
+        if(isSearch() && location.hash.length > "#/search/".length) track("view_search_results");
       }, 1500);
       return;
     }
     /* app.js 換頁後才改 document.title,等它一拍 */
-    setTimeout(sendPageView, 50);
+    setTimeout(function(){ if(!isSearch()) sendPageView(); }, 50);
   }
   window.addEventListener("hashchange", onRoute);
   onRoute();

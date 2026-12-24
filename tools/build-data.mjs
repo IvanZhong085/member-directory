@@ -17,6 +17,28 @@ export const DATA_DIR = join(ROOT, "data");
 export const INDEX_FILE = join(DATA_DIR, "_index.json");
 
 /* 分組物件的鍵順序:與歷史上的 data.js 一致,換順序會讓整份檔案產生無意義的 diff */
+// 公開欄位與型別。單檔 Worker 和離線產生器共用相同規則，測試會比對兩者。
+const PUBLIC_TEXT = ["number","name","title","image","card","company","companyPosition","business_items","website","id","updatedAt"];
+const PUBLIC_LIST = ["services","targets","have","want","tagline","products"];
+function publicMember(member){
+  const result = {};
+  for(const [k,v] of Object.entries(member || {})){
+    if(PUBLIC_TEXT.includes(k) && typeof v === "string") result[k] = v;
+    if(PUBLIC_LIST.includes(k) && Array.isArray(v)) result[k] = v.filter(x => typeof x === "string");
+    if(k === "dataIssue" && typeof v === "boolean") result[k] = v;
+  }
+  return result;
+}
+function publicGroup(group){
+  const result = {};
+  for(const [k,v] of Object.entries(group || {})){
+    if(["code","name","leader","room","id"].includes(k) && typeof v === "string") result[k] = v;
+    if(k === "recruiting" && Array.isArray(v)) result[k] = v.filter(x => typeof x === "string");
+    if(k === "members" && Array.isArray(v)) result[k] = v.map(publicMember);
+  }
+  return result;
+}
+
 const GROUP_KEY_ORDER = ["code", "name", "leader", "room", "members", "id", "recruiting"];
 /* 各鍵的歸屬:index=分會結構(總管理員),group=分組內容(該組組長) */
 const INDEX_KEYS = new Set(["code", "name", "id"]);
@@ -46,14 +68,14 @@ export function loadGroups(){
     const body = JSON.parse(readFileSync(path, "utf8"));
     const g = {};
     for(const k of GROUP_KEY_ORDER) g[k] = INDEX_KEYS.has(k) ? (entry[k] ?? "") : (body[k] ?? (k === "members" || k === "recruiting" ? [] : ""));
-    return g;
+    return publicGroup(g);
   });
 }
 
 export function serializeDataJs(groups){
   return "// 會員名錄資料檔 — 由後台編輯器 admin.html 產生/更新\n" +
          "// 直接用文字編輯器修改也可以；欄位說明見 README.md\n" +
-         "const GROUPS = " + JSON.stringify(groups, null, 2) + ";\n" +
+         "const GROUPS = " + JSON.stringify(groups.map(publicGroup), null, 2) + ";\n" +
          "if (typeof module !== 'undefined') { module.exports = GROUPS; }\n";
 }
 

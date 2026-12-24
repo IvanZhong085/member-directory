@@ -27,7 +27,10 @@ let passed = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); passed++; };
 try{
   const context = await browser.newContext({ viewport:{ width:1280, height:900 } });
-  let gate = null, readMode = 'ok';
+  let gate = null, readMode = 'ok', privateReady = true;
+  const marker = '假資料只供審核';
+  const pending = 'data/_pending.json';
+  const privateReads = [];
   const reads = [];
   const hold = () => { let release; const p = new Promise(r => { release = r; }); gate = { p, release }; };
   await context.route('**/*', async route => {
@@ -35,7 +38,7 @@ try{
     if(u.hostname === '127.0.0.1') return route.continue();
     if(u.hostname !== 'member-directory-relay.retetrhjj123.workers.dev') return route.abort();
     const json = b => route.fulfill({ contentType:'application/json', body: JSON.stringify(b) });
-    if(u.pathname === '/ping') return json({ ok:true, caps:{ files:true, read:true } });
+    if(u.pathname === '/ping') return json({ ok:true, caps:{ files:true, read:true, privatePending:privateReady } });
     if(u.pathname === '/login') return json({ ok:true, session:'test-session', expiresInSeconds:1800, user:'ivan', role:'owner', group:'' });
     if(u.pathname === '/read'){
       const { paths } = route.request().postDataJSON();
@@ -44,6 +47,11 @@ try{
       if(readMode === 'fail') return route.fulfill({ status:502, contentType:'application/json', body: JSON.stringify({ ok:false, error:'github_timeout' }) });
       const files = {};
       for(const p of paths){
+        if(p === pending){
+          privateReads.push(route.request().postDataJSON().privatePending);
+          files[p] = {exists:true,text:JSON.stringify([{pid:"p_test",name:marker}])};
+          continue;
+        }
         try{ const text = await readFile(resolve(root, p), 'utf8'); files[p] = { exists:true, text, hash:'h-' + p, blobSha:'b-' + p }; }
         catch{ files[p] = { exists:false }; }
       }
@@ -64,6 +72,14 @@ try{
   // ── 第一次登入(這台裝置沒有快取):打密碼時就從公開網站預抓,登入成功立刻有畫面 ──
   await page.goto(base + '/admin.html');
   await page.waitForLoadState('networkidle');
+  await page.evaluate(({pending,marker})=>{
+    localStorage.setItem("member-directory-worker-url-v1","https://test.invalid");
+    localStorage.setItem("member-directory-draft-v2:other",JSON.stringify({
+      data:[{id:"old-draft"}],pending:[{name:marker}],loadedBody:{[pending]:marker},
+    }));
+  },{pending,marker});
+  await page.reload();
+  await page.waitForLoadState('networkidle');
   hold();
   await page.fill('#lock-user', 'ivan'); await page.fill('#lock-pass', 'pw');
   await page.click('#lock-enter');
@@ -79,6 +95,14 @@ try{
   s = await state();
   ok(!s.inert && s.cards > 0, '同步完成後可以編輯');
   ok(s.cache, '成功載入後應留下快取');
+  ok(privateReads.length === 1 && privateReads[0] === true, '新版後台明確請求私有資料');
+  ok((await page.locator("#pending-list").textContent()).includes(marker), '可在審核區看到測試申請');
+  const stored = () => page.evaluate(marker => JSON.stringify([localStorage,sessionStorage]).includes(marker),marker);
+  ok(!(await stored()), '待審內容不留在新舊快取或草稿');
+  ok(await page.evaluate(()=>JSON.parse(localStorage.getItem("member-directory-draft-v2:other")).data[0].id === "old-draft"), '原有編輯內容保留');
+  await page.click("#btn-save");
+  ok(!(await stored()), '手動儲存也不能包含申請');
+
   ok(reads.length === expectedReads, '猜對所有分組檔時不應該再補讀');
 
   // ── 重新整理(session 還在):用快取秒開 ──
@@ -102,8 +126,29 @@ try{
   // ── 登出清掉快取 ──
   await page.reload();
   await page.waitForFunction(() => !document.body.classList.contains('adm-syncing') && document.querySelector('.mem-card'));
+  const tabDraft = "member-directory-draft-v2:all:ivan";
+  ok(await page.evaluate(k=>!!sessionStorage.getItem(k) && !localStorage.getItem(k), tabDraft), "共用裝置預設只在本分頁暫存");
+  page.once("dialog", d=>d.dismiss());
+  await page.click("#btn-logout");
+  ok((await state()).cache, "有草稿時取消登出保留編輯內容");
+  page.once("dialog", d=>d.accept());
   await page.click('#btn-logout');
+  ok(await page.evaluate(k=>!sessionStorage.getItem(k), tabDraft), "確定登出清掉暫存草稿");
   ok(!(await state()).cache, '登出後快取應被清掉');
+  ok(!(await page.content()).includes(marker), '登出後應清除畫面上的待審文字');
+  const before = privateReads.length;
+  privateReady = false;
+  await page.reload();
+  await page.fill('#lock-user','ivan'); await page.fill('#lock-pass','pw');
+  await page.check("#lock-local-draft");
+  await page.click('#lock-enter');
+  await page.waitForFunction(()=>document.querySelector("#pending-list").textContent.includes("私有儲存"));
+  ok(privateReads.length === before && !await stored(), '舊版 Worker 繼續編輯已公開資料，待審區不回退至公開資料');
+
+  await page.click("#btn-save");
+  ok(await page.evaluate(k=>!!localStorage.getItem(k),tabDraft), "自行選擇私人裝置才持久保存草稿");
+  await page.click("#btn-logout");
+  ok(await page.evaluate(k=>!!localStorage.getItem(k),tabDraft), "私人裝置登出保留選擇長期保存的草稿");
   ok(errors.length === 0, '不應有頁面錯誤:' + errors.join(' | '));
   console.log(`admin-fast-load-browser: PASS (${passed} 項)`);
 }finally{

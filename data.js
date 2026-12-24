@@ -1979,7 +1979,6 @@ const GROUPS = [
         "business_items": "顧問服務",
         "website": "",
         "dataIssue": false,
-        "claimedFrom": "p_mtiouthdee3z",
         "updatedAt": "2026-10-08T06:08:36.907Z",
         "companyPosition": "創辦人"
       }
@@ -2304,7 +2303,6 @@ const GROUPS = [
         "business_items": "工程技術顧問、不動產開發",
         "website": "",
         "dataIssue": true,
-        "claimedFrom": "p_mxcy6asu939u",
         "updatedAt": "2026-12-07T14:13:59.630Z"
       },
       {
@@ -2358,7 +2356,6 @@ const GROUPS = [
         "business_items": "系統傢俱\n客製化系統櫃\n客製化廚具櫥具\n廚房電器零售批發\n櫥下型飲水機\n軟水設備\n室內裝修設計規劃建置\n統包工程\n老屋翻修",
         "website": "",
         "dataIssue": true,
-        "claimedFrom": "p_mxee3btpbmvm",
         "updatedAt": "2026-12-08T13:29:36.272Z"
       },
       {
@@ -2386,7 +2383,6 @@ const GROUPS = [
         "business_items": "",
         "website": "",
         "dataIssue": true,
-        "claimedFrom": "p_mxl2c1vn5mz8",
         "updatedAt": "2026-12-14T14:12:14.451Z"
       }
     ],
@@ -2734,7 +2730,6 @@ const GROUPS = [
         "business_items": "政府計畫承辦\n企業教育訓練\n企業常年顧問\n數位管理系統",
         "website": "https://www.digiksp.com/",
         "dataIssue": true,
-        "claimedFrom": "p_mx31mk1h2wn",
         "updatedAt": "2026-12-07T14:11:08.036Z"
       }
     ],
@@ -2987,7 +2982,6 @@ const GROUPS = [
         "business_items": "廢氣處理設備、熱風烘乾爐、工業用燃燒機、工業用烘乾爐、工業用輸送帶",
         "website": "https://www.lianggi.com",
         "dataIssue": false,
-        "claimedFrom": "p_mtww26uec28",
         "updatedAt": "2026-09-11T14:00:53.476Z",
         "companyPosition": "特助"
       },
@@ -3030,7 +3024,6 @@ const GROUPS = [
         "business_items": "",
         "website": "https://www.gocochain.com/zh",
         "dataIssue": false,
-        "claimedFrom": "p_mxfil0mf9zz0",
         "updatedAt": "2026-12-09T05:02:46.447Z"
       }
     ],

@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FakeGitHub, FakeR2, FakeKV, loadWorker } from "./github-model.mjs";
+import { TEST_ACCOUNTS, FakeGitHub, FakeR2, FakeKV, loadWorker } from "./github-model.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs, ["RECYCLE_ID_RE", "RECYCLE_PUT_MAX"]);
@@ -37,7 +37,7 @@ const M = (id, name, extra = {}) => Object.assign({
   id, dataIssue:false, updatedAt:"2026-07-28T07:14:10.402Z" }, extra);
 const A1_MEMBERS = () => [
   M("g3_m1", "曾俊凱", { title:"豬肉屠宰批發零售", services:["冷藏/凍豬肉原料批發"] }),
-  M("g3_m9", "王大銘", { title:"水產批發", company:"大銘水產", phone:"0912-345-678", updatedAt:"2026-09-02T01:02:03.000Z" }),
+  M("g3_m9", "王大銘", { title:"水產批發", company:"大銘水產", companyPosition:"測試職稱", updatedAt:"2026-09-02T01:02:03.000Z" }),
   M("g3_m2", "林小美", { title:"蔬果", dataIssue:true }),
   M("g3_m3", "李小華", { title:"甲" }),
   M("g3_m4", "陳阿明", { title:"乙" }),
@@ -60,7 +60,7 @@ function world(o = {}){
   const env = Object.assign({
     GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
     ALLOWED_ORIGIN:"https://ivanzhong085.github.io",
-    SESSION_SECRET:SS, INTAKE_SECRET:"s3cret",
+    ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET:SS, INTAKE_SECRET:"s3cret",
     RATE_LIMIT:kv, PENDING_IMAGES:r2,
   }, o.env || {});
   return { gh, r2, kv, env };
@@ -113,11 +113,11 @@ const realNow = Date.now;
 async function atTime(ms, fn){ Date.now = () => ms; try{ return await fn(); } finally{ Date.now = realNow; } }
 
 const RID_RE = /^r_[0-9a-z]{9}_[0-9a-z]{6}$/;
-const sOwner  = await W.makeSession(SS, { name:"owner", role:"owner", group:"" });
-const sA1     = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" });
-const sB1     = await W.makeSession(SS, { name:"b1", role:"leader", group:"B1" });
-const sA9     = await W.makeSession(SS, { name:"a9", role:"leader", group:"A9" });
-const sViewer = await W.makeSession(SS, { name:"v", role:"viewer", group:"" });
+const sOwner  = await W.makeSession(SS, { name:"owner", role:"owner", group:"" }, "fixture");
+const sA1     = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" }, "fixture");
+const sB1     = await W.makeSession(SS, { name:"b1", role:"leader", group:"B1" }, "fixture");
+const sA9     = await W.makeSession(SS, { name:"a9", role:"leader", group:"A9" }, "fixture");
+const sViewer = await W.makeSession(SS, { name:"v", role:"viewer", group:"" }, "fixture");
 
 /* ══ 1 ══ 存進回收區 */
 hr("① /recycle-put 正常:每位一個物件、內容與 metadata 齊全、by/at 由 Worker 填");
@@ -125,6 +125,7 @@ hr("① /recycle-put 正常:每位一個物件、內容與 metadata 齊全、by/
   chk("RECYCLE_ID_RE 就是預期的格式(不含 . / 與大寫)", String(W.RECYCLE_ID_RE) === String(RID_RE), String(W.RECYCLE_ID_RE));
   const w = world();
   const it1 = itemFor(w, "a1", "g3_m9"), it2 = itemFor(w, "b1", "g12_m2");
+  it1.member.phone = "0912-345-678"; // 私有備份原樣保留，不得直接轉回公開資料。
   removeMembers(w, "a1", ["g3_m9"]); removeMembers(w, "b1", ["g12_m2"]);
   const t0 = Date.now();
   // 前端多送的 by / at / rid 一律不採用
@@ -350,6 +351,17 @@ hr("⑧ 清單分頁:最多 5 頁;讀不完時 truncated,少掉的是最舊的")
 hr("⑨ /recycle-restore 正常:放回原位、成員卡原樣、commit 訊息、清掉回收物件");
 {
   const w = world();
+  const archived = itemFor(w, "a1", "g3_m9");
+  archived.member.phone = "僅供管理員核對";
+  removeMembers(w, "a1", ["g3_m9"]);
+  const saved = await put(w, sOwner, [archived]);
+  const head = w.gh.head;
+  const refused = await restore(w, sOwner, saved.rids[0]);
+  chk("含私人欄位不可直接還原到公開名錄，保留私有備份", refused.error === "bad_data_file" &&
+    w.gh.head === head && recKeys(w).length === 1);
+}
+{
+  const w = world();
   const original = itemFor(w, "a1", "g3_m9");             // index 1
   removeMembers(w, "a1", ["g3_m9"]);
   const p = await put(w, sOwner, [original]);
@@ -359,11 +371,11 @@ hr("⑨ /recycle-restore 正常:放回原位、成員卡原樣、commit 訊息�
       r.commit === w.gh.head && !("cleanupFailed" in r), brief(r));
   chk("★ 放回原本的位置(index 1)", eq(idsOf(w, "a1"), ["g3_m1","g3_m9","g3_m2","g3_m3","g3_m4","g3_m5","g3_m6"]), idsOf(w, "a1").join(","));
   const back = groupOf(w, "a1").members[1];
-  chk("★ 成員卡原樣放回(updatedAt 沒變、白名單以外的欄位也在)", eq(back, original.member) &&
-      back.updatedAt === "2026-09-02T01:02:03.000Z" && back.phone === "0912-345-678");
+  chk("★ 成員卡原樣放回(updatedAt 沒變、公開職稱仍在)", eq(back, original.member) &&
+      back.updatedAt === "2026-09-02T01:02:03.000Z" && back.companyPosition === "測試職稱");
   chk("組檔其他部分不變", eq(groupOf(w, "a1"), JSON.parse(baseFiles()["data/a1.json"])));
   const cs = commitsWith(w, "救回刪除的夥伴：");
-  chk("★ commit 訊息「救回刪除的夥伴：王大銘（A1・owner）」", cs.length === 1 && cs[0].message === "救回刪除的夥伴：王大銘（A1・owner）",
+  chk("★ commit 訊息「救回刪除的夥伴：A1」", cs.length === 1 && cs[0].message === "救回刪除的夥伴：A1",
       cs.map(c => c.message).join(" | "));
   chk("只動到 data/a1.json 一個檔", (() => {
     const c = w.gh.commits.get(w.gh.head), prev = w.gh.trees.get(w.gh.commits.get(c.parent).tree), cur = w.gh.trees.get(c.tree);
@@ -379,7 +391,7 @@ hr("⑨ /recycle-restore 正常:放回原位、成員卡原樣、commit 訊息�
   const p2 = await put(w, sA1, [last]);
   const r2 = await restore(w, sA1, p2.rids[0]);
   chk("★ 原位置 6 > 現在人數 3 → 放在第 3 位(最後)", r2.ok && eq(idsOf(w, "a1"), ["g3_m1","g3_m9","g3_m2","g3_m6"]), brief(r2));
-  chk("組長救自己那一組 → commit 訊息帶組長帳號", commitsWith(w, "救回刪除的夥伴：黃最後（A1・a1）").length === 1);
+  chk("組長救自己那一組 → commit 訊息只帶組別", commitsWith(w, "救回刪除的夥伴：A1").length === 2 && w.gh.commits.get(w.gh.head).message === "救回刪除的夥伴：A1");
   chk("子請求 ≤ 40(組長)", r2._cost <= 40, r2._cost + " 個");
 
   // 原本是第一位
@@ -471,7 +483,7 @@ hr("⑬ 刪除之後總管理員改了代號(gid 不變)→ 照樣救回到新�
   const r = await restore(w, sOwner, rid);
   chk("★ 依 gid 找到新代號 A9、寫進 data/a9.json 的原位", r.ok && r.code === "A9" && idsOf(w, "a9")[1] === "g3_m9" &&
       !w.gh.files().has("data/a1.json"), brief(r));
-  chk("commit 訊息用新代號", commitsWith(w, "救回刪除的夥伴：王大銘（A9・owner）").length === 1);
+  chk("commit 訊息用新代號", commitsWith(w, "救回刪除的夥伴：A9").length === 1);
   const r2 = await restore(w, sA9, rid2);
   chk("新代號的組長救得回來", r2.ok && r2.code === "A9" && idsOf(w, "a9").includes("g3_m2"), brief(r2));
 }

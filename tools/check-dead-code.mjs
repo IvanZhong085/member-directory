@@ -21,7 +21,8 @@ const PAGES = {
   "index.html":     ["site-config.js", "analytics.js", "data.js", "qrcode.js", "sharecard.js", "app.js", "popup-ad.js", "index.html"],
   "spotlight.html": ["site-config.js", "analytics.js", "data.js", "qrcode.js", "sharecard.js", "spotlight.js", "spotlight.html"],
   "groups.html":    ["site-config.js", "analytics.js", "data.js", "qrcode.js", "groups-view.js", "groups.html"],
-  "visitor.html":   ["site-config.js", "analytics.js", "data.js", "visitor.html"],
+  "visitor.html":   ["site-config.js", "data.js", "data-fresh.js", "visitor.js", "visitor.html"],
+  "privacy.html":   ["site-config.js", "privacy.js", "privacy.html"],
 };
 /* 只掃第一方程式碼(第三方與資料檔跳過) */
 const SKIP = new Set(["data.js", "qrcode.js", "site-config.js"]);

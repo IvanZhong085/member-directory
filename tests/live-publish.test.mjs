@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { FakeGitHub, FakeR2, FakeKV, loadWorker } from "./github-model.mjs";
+import { TEST_ACCOUNTS, FakeGitHub, FakeR2, FakeKV, loadWorker } from "./github-model.mjs";
 import { serializeDataJs } from "../tools/build-data.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,7 +65,7 @@ function world(o = {}){
   const env = Object.assign({
     GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
     ALLOWED_ORIGIN: ORIGIN,
-    SESSION_SECRET: SS, INTAKE_SECRET:"s3cret",
+    ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET: SS, INTAKE_SECRET:"s3cret",
     RATE_LIMIT: kv, PENDING_IMAGES: r2,
   }, o.env || {});
   return { gh, r2, kv, env };
@@ -87,8 +87,8 @@ const get = (w, p, hdrs = {}) => W.__worker.fetch(
   w.env,
 );
 
-const sOwner = await W.makeSession(SS, { name:"owner", role:"owner", group:"" });
-const sA1    = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" });
+const sOwner = await W.makeSession(SS, { name:"owner", role:"owner", group:"" }, "fixture");
+const sA1    = await W.makeSession(SS, { name:"a1", role:"leader", group:"A1" }, "fixture");
 
 /* ══ 1 ══ 冷啟動首次發布 → GET /live 重建 & GET /live-img */
 hr("① 冷啟動首次發布、/live 重建、/live-img 權限與快取");
@@ -114,7 +114,7 @@ const w1 = world();
   a1Next.members[0].name = "王大銘・更新版";
   a1Next.members[0].image = "g3_m1_x_abc1234567.jpg";
   const a1Str = JSON.stringify(a1Next, null, 2) + "\n";
-  const imgBytes = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46]);
+  const imgBytes = Buffer.from([0xff,0xd8,0xff,0xe0,0,6,0x4a,0x46,0x49,0x46,0xff,0xda,0,2,0,0xff,0xd9]);
 
   const pub1 = await (await post(w1, "/publish", {
     session: sOwner,

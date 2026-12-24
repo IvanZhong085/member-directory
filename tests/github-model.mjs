@@ -9,6 +9,24 @@ import crypto from "node:crypto";
 const sha256 = s => crypto.createHash("sha256").update(s).digest("hex");
 export const blobShaOf = s => "b" + sha256(s).slice(0, 39);
 
+// 保留測試的長度與不同識別字，只模擬檔案區段，並不需要成員照片。
+export function jpegFixture(bytes){
+  const b = Buffer.from(bytes);
+  if(b.length < 12) throw new Error("測試照片長度不足");
+  b.set([255,216,255,218,0,2]);
+  for(let i=6;i<b.length-2;i++) if(b[i]===255) b[i]=254;
+  b.set([255,217],b.length-2);
+  return b;
+}
+export function pngFixture(bytes){
+  const b = Buffer.from(bytes);
+  b.set([137,80,78,71,13,10,26,10]);
+  b.writeUInt32BE(13,8); b.write("IHDR",12);
+  b.writeUInt32BE(b.length-57,33); b.write("IDAT",37);
+  b.writeUInt32BE(0,b.length-12); b.write("IEND",b.length-8);
+  return b;
+}
+
 export class FakeGitHub {
   constructor(files){
     this.trees = new Map();      // treeSha → Map(path → content)
@@ -93,7 +111,7 @@ export class FakeGitHub {
       }
       if(u.endsWith("/git/blobs") && method === "POST"){
         const b = JSON.parse(init.body);
-        const content = Buffer.from(b.content, "base64").toString("utf8");
+        const content = Buffer.from(b.content, "base64"); // 圖片必須逐位元組比對，不可用 UTF-8 轉字串。
         const sha = blobShaOf(content);
         self.blobs.set(sha, content);
         return J({ sha });
@@ -193,6 +211,16 @@ export class FakeGitHub {
      ・list 只有 include 含 "customMetadata" 時才回 metadata;帶 include 時每頁用 metaPageSize
        (真實 R2 帶 metadata 時一頁可能回得比較少,呼叫端必須照 truncated/cursor 分頁)
      ・delete 接受字串或陣列(陣列最多 1,000 個,只算一次呼叫) */
+export const TEST_ACCOUNTS = JSON.stringify({
+  owner: "fixture", v:{password:"fixture",role:"viewer"},
+  ...Object.fromEntries(["a1","b1","a9"].map(k => [k, {password:"fixture",role:"leader",group:k.toUpperCase()}])),
+});
+// 模擬儲存層，測試可分開檢查 Git 的公開票號與 R2 內的私有申請。
+export function privateRows(gh, r2){
+  return JSON.parse(gh.files().get("data/_pending.json")).map(row => row.ticket
+    ? JSON.parse(new TextDecoder().decode(r2.objects.get("applicants/v1/" + row.ticket + ".json")))
+    : row);
+}
 export class FakeR2 {
   constructor(){
     this.objects = new Map();     // key → Uint8Array
@@ -219,6 +247,7 @@ export class FakeR2 {
   }
   async put(key, bytes, opts){
     this._check("put", key);
+    if(opts?.onlyIf?.etagDoesNotMatch === "*" && this.objects.has(key)) return null;
     const cond = opts && opts.onlyIf && opts.onlyIf.etagMatches;
     if(cond !== undefined && cond !== null){
       if(!this.objects.has(key) || this.meta.get(key).etag !== cond) return null;

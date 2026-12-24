@@ -3,7 +3,7 @@
    目錄(節區依出現順序,搜尋「---------- 節區名」可跳轉):
      state                    共用狀態與 DOM 參照
      undo / redo              上一步/重做(最多 10 步)
-     draft persistence        草稿自動存 localStorage
+     draft persistence        草稿預設只保留於這個分頁
      toast                    提示訊息(可帶動作按鈕)
      helpers / validation     小工具與資料檢查
      image crop + resize      成員照裁切(4:4.6)與名片/商品照縮圖
@@ -25,6 +25,12 @@
 (function(){
   "use strict";
 
+  // 後台只在獨立分頁接受登入與編輯，不在嵌入式頁面顯示管理資料。
+  if(window.top !== window.self){
+    document.body.textContent = "請在獨立分頁開啟會員名錄後台。";
+    return;
+  }
+
   /* 草稿鍵含角色範圍:組長只握有自己那組,不能跟總管理員的整份草稿混用。
      ★ 這個範圍在登入當下就固定下來,不再每次即時計算。
      原本 draftKey() 讀的是即時的 currentSession() —— session 過期之後 myRole() 會退回
@@ -33,10 +39,16 @@
      是過期前的舊草稿,中間那段編輯**靜默消失**,而橫幅照樣顯示「尚未發布的變更」。
      共用電腦上還會反過來污染總管理員的草稿。 */
   const DRAFT_PREFIX = "member-directory-draft-v2:";
-  let draftScope = null;
-  function lockDraftScope(){ draftScope = isLeader() ? myGroupCode().toLowerCase() : "all"; }
+  let draftScope = null, keepDraft = false, draftOwner = "";
+  function lockDraftScope(){
+    const session = currentSession();
+    draftScope = isLeader() ? myGroupCode().toLowerCase() : "all";
+    keepDraft = !!(session && session.keepDraft);
+    draftOwner = encodeURIComponent(session && session.user || "");
+  }
+  function draftStore(){ return keepDraft ? localStorage : sessionStorage; }
   function draftKey(){
-    return DRAFT_PREFIX + (draftScope != null ? draftScope : (isLeader() ? myGroupCode().toLowerCase() : "all"));
+    return DRAFT_PREFIX + (draftScope || "all") + ":" + draftOwner;
   }
   const glist = document.getElementById("glist");
   const main = document.getElementById("adm-main");
@@ -106,6 +118,7 @@
   const INDEX_PATH = "data/_index.json";
   /* 分組檔(data/<代號>.json),不含 _index、_pending */
   const isGroupPath = p => DATA_PATH_RE.test(String(p)) && p !== INDEX_PATH && p !== PENDING_PATH;
+  let pendingWarning = "";
   let PENDING = [];        // 新夥伴自填表單送來、還沒被任何組長認領的申請
   /* 「換到別組」:{ 新 id: 線上的舊 id }。換組一定要換 id(見 moveMemberToGroup),
      發布時靠這份對照才認得出「舊 id 不見了」是搬走、不是刪除(見 deletedMembersOf)。
@@ -138,6 +151,7 @@
   /* 從公開網站(GitHub Pages)讀。這是**最終一致**的來源:任何人發布後要 1~4 分鐘
      才會重新部署。只在 Worker 太舊、沒有 /read 端點時才走這條。 */
   async function fetchFromPages(path){
+    if(path === PENDING_PATH) throw new Error("待審資料限從私有儲存讀取");
     const res = await fetch(path + "?ts=" + Date.now(), { cache: "no-store" });
     if(res.status === 404) return null;
     if(!res.ok) throw new Error(path + " HTTP " + res.status);
@@ -161,7 +175,7 @@
      Worker 會平行處理,總時間變成「最慢的那一個檔」(約 0.3 秒)。
      不必改 Worker、讀的仍是同一個權威來源;GitHub API 的呼叫次數也跟原本一樣。 */
   async function readOneFromWorker(session, p){
-    const res = await workerFetch("/read", { session, paths: [p] });
+    const res = await workerFetch("/read", { session, paths: [p], privatePending:p === PENDING_PATH });
     if(res && res.ok && res.files){
       const f = res.files[p];
       return (f && f.exists)
@@ -221,6 +235,29 @@
      所以不可能在「舊版本」上做出任何修改 —— 版本基準(baseHashes)只來自伺服器。
      內容跟草稿同一等級(草稿本來就把整份資料存在 localStorage),登出時清掉。 */
   const CACHE_PREFIX = "member-directory-admin-cache-v1:";
+  // 保留既有編輯內容。舊快取和草稿中的待審副本及其版本資料不再沿用。
+  function clearLegacyPending(){
+    try{
+      for(const k of Object.keys(localStorage)){
+        if(!k.startsWith(CACHE_PREFIX) && !k.startsWith(DRAFT_PREFIX)) continue;
+        try{
+          const raw = localStorage.getItem(k);
+          const obj = JSON.parse(raw);
+          if(!obj || typeof obj !== "object") continue;
+          delete obj.pending;
+          for(const part of ["files","loadedBody","baseHashes","baseBlobShas","sentBody"]){
+            if(obj[part]) delete obj[part][PENDING_PATH];
+          }
+          for(const part of ["conflicts","unmergeable"]){
+            if(Array.isArray(obj[part])) obj[part] = obj[part].filter(p => p !== PENDING_PATH);
+          }
+          const clean = JSON.stringify(obj);
+          if(clean !== raw && localStorage.getItem(k) === raw) localStorage.setItem(k,clean);
+        }catch(e){ /* 不覆蓋無法解析的舊草稿 */ }
+      }
+    }catch(e){}
+  }
+  clearLegacyPending();
   function cacheKey(){ return CACHE_PREFIX + (isLeader() ? myGroupCode().toLowerCase() : "all"); }
   function writeCache(files){
     if(isViewer()) return;   // 唯讀帳號不在裝置上留資料(與草稿同一原則)
@@ -282,15 +319,8 @@
   /* 有快取(或這個範圍的草稿)就先畫出來;回傳有沒有畫。只動畫面用的 DATA/PENDING,
      不碰任何版本基準 —— loadData() 回來會整份蓋掉。 */
   function paintFromCache(){
-    let data = null, pending = [];
-    if(!isViewer()){
-      try{
-        const d = JSON.parse(localStorage.getItem(draftKey()) || "null");
-        if(d && Array.isArray(d.data) && d.data.length){
-          data = d.data; pending = Array.isArray(d.pending) ? d.pending : [];
-        }
-      }catch(e){}
-    }
+    // 伺服器確認登入前，只畫已公開的資料。草稿等同步成功後再復原。
+    let data = null;
     if(!data){
       const c = paintSource();
       if(!c) return false;
@@ -304,11 +334,9 @@
         }
         if(!out.length) return false;
         data = out;
-        const pt = c.files[PENDING_PATH];
-        if(typeof pt === "string"){ const pj = JSON.parse(pt); pending = Array.isArray(pj) ? pj : []; }
       }catch(e){ return false; }
     }
-    DATA = data; PENDING = pending;
+    DATA = data; PENDING = [];
     fixSelected();
     setSyncing(true);
     renderAll();
@@ -331,7 +359,20 @@
       const c = paintSource();
       try{ if(c && c.files[IDX]) JSON.parse(c.files[IDX]).forEach(e => guess.add(dataPathOf(e.code))); }catch(e){}
     }
-    const got = await fetchMany([IDX, PENDING_PATH].concat([...guess]));
+    const session = loadSession();
+    const pendingRead = (async () => {
+      await capsP;
+      if(!session || isViewer()) return {};
+      if(workerCaps.privatePending !== true) return {warning:"待審區暫停顯示，請確認私有儲存已啟用並更新發布服務。"};
+      try{
+        const f = await readOneFromWorker(session, PENDING_PATH);
+        if(f && !Array.isArray(f.json)) throw new Error();
+        return {list:f ? f.json : []};
+      }catch(e){
+        return {warning:"無法讀取私有待審區。請重新整理或請管理員檢查，請勿重送申請。"};
+      }
+    })();
+    const got = await fetchMany([IDX].concat([...guess]));
     if(!got[IDX]) throw new Error("讀不到 " + IDX);
     INDEX = got[IDX].json;
     baseHashes[IDX] = got[IDX].hash;
@@ -358,21 +399,11 @@
       cacheFiles[path] = f.text;
       next.push(groupFromFile(e, f.json));
     }
+    const pendingResult = await pendingRead;
+    if(!session || session !== loadSession()) throw new Error("請重新登入");
     DATA = next;
-
-    const p = got[PENDING_PATH];
-    if(p){
-      PENDING = Array.isArray(p.json) ? p.json : [];
-      baseHashes[PENDING_PATH] = p.hash;
-      baseBlobShas[PENDING_PATH] = p.blobSha || "";
-      loadedBody[PENDING_PATH] = p.text;
-      cacheFiles[PENDING_PATH] = p.text;
-    } else {
-      PENDING = [];
-      delete baseHashes[PENDING_PATH];
-      delete baseBlobShas[PENDING_PATH];
-      loadedBody[PENDING_PATH] = null;
-    }
+    PENDING = pendingResult.list || [];
+    pendingWarning = pendingResult.warning || "";
     writeCache(cacheFiles);
     await capsP;
     fixSelected();
@@ -402,8 +433,8 @@
   }
   /* 一步 = 分組資料 + 待認領區的整體狀態。認領新夥伴會同時動到兩邊,
      只記其中一邊會讓「復原」把成員收回去、卻沒把申請放回待認領區。 */
-  const snapshot = () => ({ data: clone(DATA), pending: clone(PENDING) });
-  const restore = s => { DATA = s.data; PENDING = s.pending || []; };
+  const snapshot = () => ({ data: clone(DATA) });
+  const restore = s => { DATA = s.data; };
   /* 這三個是所有結構性變更的共同前置與回溯點,唯讀帳號一律不動。
      擋在函式本體而不是按鈕上 —— Ctrl+Z / Ctrl+Y 不經過按鈕。 */
   function pushUndo(){
@@ -511,14 +542,14 @@
       /* unmergeable / conflicts:這幾個路徑的「來源版本」已經不在 loadedBody 裡了(那裡現在
          是線上值),只有這兩份清單記得它們還沒解決。分組檔的衝突不存:能合併的已經合併掉了,
          合併不了的在 unmergeable 裡。 */
-      localStorage.setItem(draftKey(), JSON.stringify({
-        savedAt: Date.now(), data: DATA, pending: PENDING, moved: movedFrom,
+      draftStore().setItem(draftKey(), JSON.stringify({
+        savedAt: Date.now(), data: DATA, moved: movedFrom,
         baseHashes: baseHashes, loadedBody: loadedBody, sentBody: sentBody,
         unmergeable: [...unmergeablePaths],
-        conflicts: [...conflictPaths].filter(p => p === INDEX_PATH || p === PENDING_PATH),
+        conflicts: [...conflictPaths].filter(p => p === INDEX_PATH),
         mergeNotice: mergeNotice,
       }));
-      saveState.textContent = "已自動儲存 " + new Date().toLocaleTimeString("zh-Hant",{hour:"2-digit",minute:"2-digit"});
+      saveState.textContent = (keepDraft ? "已儲存於私人裝置 " : "已暫存於此分頁 ") + new Date().toLocaleTimeString("zh-Hant",{hour:"2-digit",minute:"2-digit"});
       showDraftBanner(true);
       dirty = false;
       renderDash();   // 儀表板數字跟著草稿即時更新
@@ -537,7 +568,7 @@
       return;
     }
     saveDraft();   // 立即寫入瀏覽器草稿
-    toast("已暫存到這台裝置（尚未發布到網站）");
+    toast(keepDraft ? "已暫存到這台裝置（尚未發布到網站）" : "已暫存在此分頁，關閉前請發布或下載備份");
   }
 
   /* 自動接續這台裝置上的草稿(有橫幅提示「尚未發布」)。
@@ -545,7 +576,20 @@
      地方套到最新資料上,合併不了的組鎖住不准發布。見 mergeStaleDraft。 */
   function tryLoadDraft(){
     if(isViewer()) return;   // 唯讀帳號一律看線上的真實資料,不吃任何草稿(見 saveDraft)
-    let raw; try{ raw = localStorage.getItem(draftKey()); }catch(e){ return; }
+    let raw;
+    try{
+      raw = draftStore().getItem(draftKey());
+      // 改版前的長期草稿沒有綁定帳號，只在明確選擇私人裝置時接手。
+      if(!raw && keepDraft){
+        const old = DRAFT_PREFIX + draftScope;
+        const legacy = localStorage.getItem(old);
+        if(legacy && confirm("這台裝置有舊版草稿，無法辨識編輯者。確定是你自己的草稿才載入。")){
+          localStorage.setItem(draftKey(),legacy);
+          raw = localStorage.getItem(draftKey());
+          if(raw === legacy && localStorage.getItem(old) === legacy) localStorage.removeItem(old);
+        }
+      }
+    }catch(e){ return; }
     if(!raw) return;
     let parsed; try{ parsed = JSON.parse(raw); }catch(e){ return; }
     if(!parsed || !Array.isArray(parsed.data) || !parsed.data.length) return;
@@ -555,10 +599,10 @@
     const liveHashes = Object.assign({}, baseHashes);
     const liveBody = Object.assign({}, loadedBody);
     const liveData = DATA;
-    const livePending = PENDING;
+
     DATA = parsed.data;
     // 舊版草稿沒有 pending 欄位,那時就沿用剛從伺服器載到的清單
-    if(Array.isArray(parsed.pending)) PENDING = parsed.pending;
+
     movedFrom = parsed.moved && typeof parsed.moved === "object" && !Array.isArray(parsed.moved) ? parsed.moved : {};
     /* ★ 三方比較:base(草稿當初的來源版本)/ draft(草稿內容)/ live(剛讀到的現況)。
 
@@ -572,7 +616,7 @@
        現在的做法:baseHashes 一律維持剛讀到的線上值(它才是 Worker 會拿來比對的東西),
        草稿的內容照樣還原給使用者看;「草稿的來源版本 ≠ 線上現況」的那幾個路徑先被標成衝突,
        接著由 mergeStaleDraft 處理:分組檔三方合併(只寫上真的改過的地方),合併不了的鎖住、
-       發布時擋下;分會結構與待認領區被草稿改過的,發布前一定會問過人。 */
+       發布時擋下。分會結構變更會再次確認，待認領清單不進入草稿。 */
     conflictPaths.clear();
     conflictMupd.clear();
     unmergeablePaths.clear();
@@ -595,7 +639,7 @@
     }
     recoveredPaths = reconcileWithLive(liveHashes, liveBody);
 
-    const merged = mergeStaleDraft(parsed, liveData, livePending);
+    const merged = mergeStaleDraft(parsed, liveData);
 
     /* 還留在衝突清單裡的分組檔(合併不了、或草稿裡沒有那一組),有沒有「夥伴自己送來、
        已經套用」的更新會被這份草稿蓋回舊內容 —— 發布前的衝突確認要點名(乙 4)。
@@ -617,7 +661,7 @@
       if(draftMatchesLive()){
         hasDraft = false;
         if(mergeNotice === merged) merged.cleared = true;
-        if(!tabIsSecondary){ try{ localStorage.removeItem(draftKey()); }catch(e){} }
+        if(!tabIsSecondary){ try{ draftStore().removeItem(draftKey()); }catch(e){} }
       }else{
         saveDraft();       // 新的來源版本 = 線上;下次開頁面不會再合併一次
       }
@@ -636,9 +680,8 @@
        合併     有來源版本 → AdminLogic.mergeGroupThreeWay,只寫上草稿改過的地方
        鎖住     沒有來源版本(舊格式草稿)、分組在線上已經被刪、或代號被別組佔走
                 → unmergeablePaths,發布時擋下(見 publish)
-     分會結構(_index)與待認領區(_pending):草稿**沒改過**的話直接用線上的,
-     改過的話維持原本發布前的確認(不在這次的範圍)。 */
-  function mergeStaleDraft(parsed, liveData, livePending){
+     分會結構(_index)未改過就直接使用線上版，改過要由發布者確認。待認領區不參與草稿合併。 */
+  function mergeStaleDraft(parsed, liveData){
     if(!conflictPaths.size && !unmergeablePaths.size) return null;
     const lockedBefore = new Set(unmergeablePaths);    // 上次就鎖住的(已經講過了)
     let newlyLocked = false;
@@ -676,14 +719,7 @@
       }
     }
 
-    // ② 待認領區:現在認領、刪申請都是伺服器端交易,草稿正常情況下不會改它
-    if(conflictPaths.has(PENDING_PATH)){
-      const base = parseText(baseBodies[PENDING_PATH]);
-      if(Array.isArray(base) && AdminLogic.sameJson(base, PENDING)){
-        PENDING = livePending;
-        conflictPaths.delete(PENDING_PATH);
-      }
-    }
+    conflictPaths.delete(PENDING_PATH);
 
     // ③ 分組內容
     const lock = (code, paths) => {
@@ -729,7 +765,7 @@
     for(const g of DATA){
       if(serializeBody(groupBody(g)) !== loadedBody[dataPathOf(g.code)]) return false;
     }
-    if(loadedBody[PENDING_PATH] != null && JSON.stringify(PENDING, null, 2) + "\n" !== loadedBody[PENDING_PATH]) return false;
+
     if(!isLeader()){
       const idx = JSON.stringify(DATA.map(g => ({ code: g.code, name: g.name, id: g.id })), null, 2) + "\n";
       if(idx !== loadedBody[INDEX_PATH]) return false;
@@ -768,7 +804,7 @@
        重新修改那一組,發布時還會被舊草稿的衝突擋下或問一次。合併說明也一起收起來。 */
     conflictPaths.clear(); conflictMupd.clear(); unmergeablePaths.clear();
     mergeNotice = null; renderMergeNotice();
-    try{ localStorage.removeItem(draftKey()); }catch(e){}
+    try{ draftStore().removeItem(draftKey()); }catch(e){}
     loadData().then(() => {
       showDraftBanner(false);
       renderAll(); validate(); toast("已捨棄變更，已重新載入目前線上的內容");
@@ -1464,7 +1500,7 @@
     const src = imgSrc(m.image);
     const filename = AdminLogic.photoDownloadName(m, "jpg");
     try{
-      const res = await fetch(src);
+      const res = await fetch(src, {credentials:"omit", redirect:"error", referrerPolicy:"no-referrer"});
       if(!res.ok) throw new Error("HTTP " + res.status);
       const blob = await res.blob();
       let outBlob = blob;
@@ -1854,26 +1890,11 @@
   }
   function closeBatchModal(){ byId("batch-modal").hidden = true; batchApplyFn = null; }
 
-  /* ---------- publish relay (Cloudflare Worker holds the real GitHub token) ----------
-     瀏覽器只保管「Worker 網址」（不是機密）與一次登入用的 session（存在 sessionStorage，
-     關掉分頁就消失）。密碼與 GitHub 權杖從頭到尾都不會出現在瀏覽器裡。 */
-  const WORKER_URL_KEY = "member-directory-worker-url-v1";
-  const SESSION_KEY = "member-directory-session-v1";   // sessionStorage only
-  // 部署好 Worker 後，把網址寫在這裡，所有裝置都不用再手動設定，只要輸入密碼即可（此網址不是機密）。
-  const WORKER_URL_DEFAULT = "https://member-directory-relay.retetrhjj123.workers.dev";
-
-  // 瀏覽器封鎖儲存（例如 iOS 無痕模式）時，退回記憶體變數：同一個分頁內一切照常，
-  // 只是重新整理後需要重新輸入設定與密碼——不會出現「登入成功卻永遠發布不了」的死循環。
-  let memWorkerUrl = "";
-  let memSession = null;
-
+  /* 登入、照片、審核與發布都只傳給版本控管的分會服務。 */
+  const SESSION_KEY = "member-directory-session-v1";
+  let memSession = null, expiryTimer = null;
   function loadWorkerUrl(){
-    let saved = ""; try{ saved = localStorage.getItem(WORKER_URL_KEY) || ""; }catch(e){}
-    return (saved || memWorkerUrl || WORKER_URL_DEFAULT || "").trim().replace(/\/+$/, "");
-  }
-  function saveWorkerUrl(url){
-    memWorkerUrl = url;
-    try{ localStorage.setItem(WORKER_URL_KEY, url); }catch(e){}
+    return String(SITE.RELAY_URL || "").trim().replace(/\/+$/, "");
   }
   function currentSession(){
     let raw = null; try{ raw = sessionStorage.getItem(SESSION_KEY); }catch(e){}
@@ -1887,8 +1908,9 @@
   function loadSession(){ const s = currentSession(); return s ? s.token : null; }
   function saveSession(token, expiresInSeconds, user, role, group){
     memSession = { token, exp: Date.now() + expiresInSeconds*1000,
-      user: user || "", role: role || "owner", group: group || "" };
+      user: user || "", role: role || "owner", group: group || "", keepDraft:byId("lock-local-draft").checked };
     try{ sessionStorage.setItem(SESSION_KEY, JSON.stringify(memSession)); }catch(e){}
+    scheduleExpiry();
     showWho();
   }
   /* ⚠️ 這裡的角色判斷只用來「隱藏介面」,不是真的權限。真正的界線在 Worker:
@@ -1917,6 +1939,7 @@
      連帶把表單裡所有的輸入、快速新增、裁切、刪除都變成到不了的路徑。 */
   function canEditGroup(g){ return !isViewer() && (!isLeader() || (g && myGroup() === g)); }
   function clearSession(){
+    clearTimeout(expiryTimer);
     memSession = null;
     try{ sessionStorage.removeItem(SESSION_KEY); }catch(e){}
     showWho();
@@ -1946,22 +1969,36 @@
     // 儀表板的說明字由 renderDash 統一決定（renderAll 會在此之後才呼叫它）
   }
 
-  async function workerFetch(path, payload, urlOverride){
+  function scheduleExpiry(){
+    clearTimeout(expiryTimer);
+    const s = currentSession();
+    if(!s) return;
+    expiryTimer = setTimeout(() => {
+      if(loadSession()){ scheduleExpiry(); return; }
+      logout();
+      toast("登入已到期，請重新登入", {warn:true});
+    }, Math.max(1, s.exp - Date.now()));
+  }
+  async function workerFetch(path, payload){
     /* 唯讀帳號連一次發布請求都不該送出去。擋在這裡而不是各個按鈕上,是因為發布有
        兩個入口(工具列的「發布到網站」與離開提醒視窗裡的那顆),而這裡是所有對外
        請求的唯一出口 —— 以後再多幾個入口也不會漏。
        Worker 端本來就會回 read_only,這一層只是不要白跑一趟。 */
     if(path === "/publish" && isViewer()) return { ok:false, error:"read_only" };
-    const url = urlOverride || loadWorkerUrl();
+    const url = loadWorkerUrl();
     if(!url) return { ok:false, error:"no_worker_url" };
     try{
       const r = await fetch(url + path, {
-        method:"POST",
+        method:"POST", redirect:"error", cache:"no-store", credentials:"omit", referrerPolicy:"no-referrer",
         headers:{ "Content-Type":"application/json" },
         body: JSON.stringify(payload || {}),
       });
       let data = {};
       try{ data = await r.json(); }catch(e){}
+      if(r.status === 401 && payload && payload.session && payload.session === loadSession()){
+        logout();
+        toast("登入權限已變更或到期，請重新登入", {warn:true});
+      }
       if(r.status === 429) return { ok:false, error:"too_many_attempts", retryAfter: data.retryAfter };
       return Object.assign({ httpStatus:r.status }, data);
     }catch(e){
@@ -1984,7 +2021,7 @@
     const configured = !!loadWorkerUrl();
     byId("lock-lead").textContent = configured
       ? "輸入你的帳號與密碼進入編輯模式。"
-      : "尚未設定發布服務。請按下方「連線設定」貼上 Worker 網址。";
+      : "尚未設定發布服務。請聯絡管理員確認分會的服務網址。";
     byId("lock-user-field").style.display = configured ? "" : "none";
     byId("lock-pass-field").style.display = configured ? "" : "none";
     byId("lock-enter").style.display = configured ? "" : "none";
@@ -1996,6 +2033,7 @@
   function hideLock(){ byId("lock-overlay").hidden = true; }
 
   async function tryUnlock(){
+    if(byId("lock-enter").disabled) return;
     const user = byId("lock-user").value.trim();
     const pass = byId("lock-pass").value;
     if(!user){
@@ -2014,10 +2052,10 @@
     const btn = byId("lock-enter");
     btn.disabled = true; btn.textContent = "確認中…";
     const res = await workerFetch("/login", { username: user, password: pass });
+    byId("lock-pass").value = "";
     btn.disabled = false; btn.textContent = "進入編輯模式";
     if(res.ok && res.session){
       saveSession(res.session, res.expiresInSeconds || 1800, res.user || user, res.role, res.group);
-      byId("lock-pass").value = "";
       hideLock();
       hidePermBanner();
       await bootData();                          // 角色決定載入哪幾組,登入後才取資料
@@ -2044,9 +2082,21 @@
     }
   }
 
-  function logout(){
+  function logout(manual = false){
+    if(manual && !keepDraft && (dirty || hasUnpublishedChanges()) &&
+       !confirm("此分頁有未發布的變更。登出會清除此分頁的草稿，若要保留請先取消，發布或下載備份。確定登出？")) return;
+    clearTimeout(saveTimer);
+    if(dirty && draftOwner) saveDraft();
+    if(manual && !keepDraft){ try{ sessionStorage.removeItem(draftKey()); }catch(e){} }
+    dirty = false; hasDraft = false;
+    byId("lock-local-draft").checked = false;
     clearSession();
-    clearCaches();           // 秒開用的資料快取跟著登出清掉(共用電腦上不留)
+    byId("lock-user").value = "";
+    byId("lock-pass").value = "";
+    clearCaches();
+    PENDING = []; pendingWarning = "";
+    clearTimeout(pendingNudgeTimer);
+    renderPending();           // 秒開用的資料快取跟著登出清掉(共用電腦上不留)
     /* 待認領照片的 blob URL 撤掉再走。那是還沒被認領的人的名片,登出之後這個分頁
        不該還握著看得見的內容 —— 而 blob URL 只要沒 revoke 就一直能開。 */
     revokePendPhotos(null);
@@ -2059,6 +2109,11 @@
     conflictPaths.clear(); conflictMupd.clear(); unmergeablePaths.clear();
     mergeNotice = null; renderMergeNotice();
     resetRecycle();          // clearSession 之後:回收區整塊收起來,路上的回應作廢
+    DATA = []; selected = null;
+    resetHistory();
+    glist.replaceChildren();
+    main.replaceChildren();
+    showDraftBanner(false);
     showLock();
     toast("已登出");
   }
@@ -2106,30 +2161,11 @@
     byId("s-worker-url").focus();
   }
   function closeSettings(){ byId("settings-modal").hidden = true; }
-  function saveSettings(){
-    /* 改 Worker 網址等於改發布目標。設定視窗有兩個入口(工具列的鈕、鎖定畫面上的
-       「連線設定」),後者在還沒登入時就點得到、判不了角色,所以閘門放在這裡。 */
-    if(isViewer()){ toast("唯讀帳號不能修改連線設定", { warn:true }); return; }
-    const url = byId("s-worker-url").value.trim().replace(/\/+$/, "");
-    if(url && !/^https:\/\//.test(url)){ toast("網址需以 https:// 開頭", {warn:true}); return; }
-    const changed = url !== loadWorkerUrl();
-    saveWorkerUrl(url);
-    refreshCaps();   // 換了服務就重新確認它支不支援附件
-    closeSettings();
-    if(loadSession() && !changed){
-      // 已登入且網址沒變（例如只是打開看看就按儲存）→ 不需要把人踢回登入畫面
-      toast("設定已儲存");
-      return;
-    }
-    if(changed) clearSession();   // 換了後端服務，舊 session 對新服務無效
-    showLock();
-    toast(url ? "設定已儲存，請輸入密碼登入" : "已清空設定");
-  }
   async function testConnection(){
-    const url = byId("s-worker-url").value.trim().replace(/\/+$/, "");
+    const url = loadWorkerUrl();
     if(!url){ toast("請先填入 Worker 網址", {warn:true}); return; }
     const b = byId("s-test"); b.disabled = true; b.textContent = "測試中…";
-    const res = await workerFetch("/ping", {}, url);   // 直接測輸入框裡的網址，不動 localStorage，不會跟真正登入互相干擾
+    const res = await workerFetch("/ping", {});
     b.disabled = false; b.textContent = "測試連線";
     if(res.ok){ toast("✔ 服務有回應，網址設定正確"); }
     else { toast("✘ 連不到這個網址，請確認 Worker 是否已部署、網址是否正確", {warn:true, duration:6000}); }
@@ -2248,11 +2284,6 @@
       if(body !== loadedBody[path]) files.push({ path, contentB64: utf8ToB64(body) });
     });
     // 待認領區:認領或刪除申請都會改動它,有變才送
-    const pend = JSON.stringify(PENDING, null, 2) + "\n";
-    if(loadedBody[PENDING_PATH] != null && pend !== loadedBody[PENDING_PATH]){
-      files.push({ path: PENDING_PATH, contentB64: utf8ToB64(pend) });
-    }
-    // 分會結構(順序/代號/組名)只有總管理員能寫,同樣有變才送
     if(!isLeader()){
       const idx = JSON.stringify(DATA.map(g => ({ code: g.code, name: g.name, id: g.id })), null, 2) + "\n";
       if(idx !== loadedBody["data/_index.json"]) files.push({ path: "data/_index.json", contentB64: utf8ToB64(idx) });
@@ -2320,7 +2351,9 @@
           at: Date.now(),
           groups: DATA.map(g => ({
             code: g.code, name: g.name, leader: g.leader || "", room: g.room || "",
-            members: g.members || [], id: g.id, recruiting: g.recruiting || [],
+            members: (g.members || []).map(m => Object.fromEntries(Object.entries(m).filter(([k]) =>
+              ["id","number","name","title","services","targets","have","want","tagline","image","card","products","company","companyPosition","business_items","website","updatedAt","dataIssue"].includes(k)
+            ))), id: g.id, recruiting: g.recruiting || [],
           })),
           liveImages: [...liveImageSet],
         }));
@@ -2401,6 +2434,10 @@
   }
 
   let publishing = false;
+  const publicNotice = "請先確認本人同意公開這些資料，並檢查照片、名片、QR Code 與文字中是否有私人電話、住址或他人資料。公開後可被搜尋、下載，舊版本可能留存。";
+  const photoNotice = "本次未發布。請確認圖片已連結到該位夥伴，重新匯出不含定位、拍攝或文字附加資訊的 JPG、PNG 或 WebP，再上傳。";
+  function imageNeedsReview(err){ return err === "photo_review_required" || err === "photo_not_linked"; }
+
   async function publish(){
     if(publishing) return false;
     /* 唯讀帳號:這裡先擋下來,只是為了給一句看得懂的話。
@@ -2439,6 +2476,8 @@
         return false;
       }
       const payload = await buildPublishPayload();
+      if(payload.files.some(f => f.path.startsWith("images/")) &&
+         !confirm(publicNotice + "\n\n已完成確認，要發布這批照片嗎？")) return false;
       if(!payload.files.length){
         toast("沒有偵測到任何變更，不需要發布");
         return false;
@@ -2540,7 +2579,7 @@
         dirty = false;
         for(const k of Object.keys(sentBody)) delete sentBody[k];   // 全部確認成功,復原線索用不到了
         movedFrom = {};                                            // 線上已經是新 id,對照用不到了
-        try{ localStorage.removeItem(draftKey()); }catch(e){}
+        try{ draftStore().removeItem(draftKey()); }catch(e){}
         showDraftBanner(false);
         hidePermBanner();
         ok = true;
@@ -2576,6 +2615,8 @@
         toast("分組代號「" + String(res.path || "").replace(/^data\/|\.json$/g, "") +
               "」不合法，這次修改「沒有」上線。代號只能用英文字母或數字，改好再發布一次（草稿都還在）。",
               {warn:true, duration:10000});
+      } else if(imageNeedsReview(res.error)){
+        toast(photoNotice, {warn:true,duration:12000});
       } else if(res.error === "bad_data_file"){
         toast("資料內容不符合規則（" + String(res.reason || "") + "），這次修改「沒有」上線。" +
               "請先「下載備份」，再把該筆資料改回正常值（草稿都還在）。", {warn:true, duration:10000});
@@ -2667,8 +2708,8 @@
     updateHistoryButtons();
   }
   /* 文字欄位：focus 時先拍一張，第一次輸入才把那張存進復原堆疊 → 一整段編輯只算「一步」。
-     這裡務必用 snapshot()（{data,pending} 物件），不能是裸的 clone(DATA)：commitPendingSnap
-     會把它 push 進「同一個」undoStack，而 undo() 的 restore() 讀的是 s.data / s.pending。
+     這裡務必用 snapshot()（{data} 物件），不能是裸的 clone(DATA)：commitPendingSnap
+     會把它 push 進「同一個」undoStack，而 undo() 的 restore() 讀的是 s.data。
      若存成裸陣列，undo 取到後 s.data 為 undefined → DATA=undefined → renderAll 崩潰、資料全毀。 */
   function wireTextInput(el, onInput){
     if(!el) return;
@@ -2907,7 +2948,7 @@
     }
     const g = DATA.find(x => x.id === it.gid);
     if(!confirm("救回「" + name + "」到「" + (g ? g.code + "・" + g.name : String(it.code || "?")) + "」？\n\n" +
-                "會立刻寫進網站（不必再按發布），放回他被刪除前的位置。")) return;
+                "會立刻寫進網站（不必再按發布），放回他被刪除前的位置。\n\n" + publicNotice)) return;
     rcyBusy = true; renderRecycle();
     toast("救回中…");
     let res;
@@ -2983,7 +3024,7 @@
   }
 
   /* ---------- 待認領區 ----------
-     新夥伴自填表單送來的申請放在 data/_pending.json,所有組長都看得到。
+     申請只由有審核權限的帳號透過 Worker 讀取，待審資料不進本機草稿或快取。
      按「認領」是伺服器端交易(見 claimPending),立刻生效,不必再按發布。 */
 
   /* 待認領區的上限。與 Worker 的 MAX_PENDING 是同一個數字 —— 這裡只用來算「還剩幾筆」
@@ -3031,7 +3072,7 @@
       if(!url) return null;
       try{
         const r = await fetch(url + "/pending-photo", {
-          method:"POST",
+          method:"POST", redirect:"error", cache:"no-store", credentials:"omit", referrerPolicy:"no-referrer",
           headers:{ "Content-Type":"application/json" },
           body: JSON.stringify({ session, pid, field, index: index == null ? -1 : index }),
         });
@@ -3041,6 +3082,7 @@
         const type = String(r.headers.get("Content-Type") || "");
         if(!/^image\/(jpeg|png|webp)$/.test(type)) return null;
         const blob = await r.blob();
+        if(session !== loadSession() || !PENDING.some(a => a && a.pid === pid)) return null;
         const obj = URL.createObjectURL(blob);
         pendPhotoUrls.set(key, obj);
         return obj;
@@ -3128,6 +3170,14 @@
     if(!wrap || !list) return;
     // 認領＝在某一組建一張成員卡,是編輯行為。唯讀帳號整塊不顯示。
     if(isViewer()){ wrap.hidden = true; list.innerHTML = ""; revokePendPhotos(null); return; }
+    if(pendingWarning && loadSession()){
+      wrap.hidden = false;
+      if(sub) sub.textContent = "待確認";
+      list.textContent = pendingWarning;
+      if(notice) notice.hidden = true;
+      revokePendPhotos(null);
+      return;
+    }
     if(!PENDING.length){
       wrap.hidden = true; list.innerHTML = "";
       if(notice) notice.hidden = true;
@@ -3302,6 +3352,7 @@
       return;
     }
     const name = PENDING[i].name || "新夥伴";
+    if(!confirm(publicNotice + "\n\n認領後會直接上線。確定要公開「" + name + "」的資料嗎？")) return;
     toast("認領中…");
     let res = await workerFetch("/claim", { session, pid, group: g.code });
 
@@ -3342,6 +3393,7 @@
       toast("你這一組的代號已被總管理員改過，請重新整理頁面後再試。", { warn:true, duration: 8000 });
       return;
     }
+    if(imageNeedsReview(res.error)){ toast(photoNotice, {warn:true,duration:12000}); return; }
     if(res.error === "pending_image_corrupt"){
       toast(`「${name}」的照片在暫存區壞掉了（${res.field || ""}），認領已中止，這筆申請仍完整保留。` +
             `請聯繫總管理員。`, { warn:true, duration: 10000 });
@@ -3477,7 +3529,7 @@
       const epoch = mupdEpoch;
       try{
         const r = await fetch(url + "/member-update-photo", {
-          method:"POST",
+          method:"POST", redirect:"error", cache:"no-store", credentials:"omit", referrerPolicy:"no-referrer",
           headers:{ "Content-Type":"application/json" },
           body: JSON.stringify({ session, uid, field, index: index == null ? -1 : index }),
         });
@@ -3488,7 +3540,7 @@
         const blob = await r.blob();
         /* ★ 路上這段時間卡片可能已經收起、被處理掉,或登出了。這時候再建 blob URL,
              撤銷的時機已經過了,它會一直留到關掉分頁 —— 所以直接丟掉。 */
-        if(epoch !== mupdEpoch || !mupdOpen.has(uid)) return null;
+        if(session !== loadSession() || epoch !== mupdEpoch || !mupdOpen.has(uid)) return null;
         const obj = URL.createObjectURL(blob);
         mupdPhotoUrls.set(key, obj);
         return obj;
@@ -4219,7 +4271,7 @@
     const skipped = view.rows.filter(r => choices[r.field] === "skip").map(r => r.label);
     if(skipped.length) lines.push("不套用：" + skipped.join("、"));
     if(clearDataIssue) lines.push("同時取消「資料需確認」（你已經跟本人確認過）");
-    lines.push("", "按「確定」後會直接寫進網站（不必再按發布）。");
+    lines.push("", publicNotice, "按「確定」後會直接寫進網站（不必再按發布）。");
     if(!confirm(lines.join("\n"))) return;
 
     /* expect = 審核者畫面上那一欄的「目前」原始值(展開當時的成員)。Worker 會拿它跟線上
@@ -4293,6 +4345,7 @@
     }
     if(err === "group_renamed"){ W(MUPD_GROUP_RENAMED); return; }
     if(err === "forbidden_group" || err === "forbidden_path"){ W("你沒有修改這一組的權限。"); return; }
+    if(imageNeedsReview(err)){ toast(photoNotice, {warn:true,duration:12000}); return; }
     if(err === "bad_data_file"){
       W("這一組的資料檔有格式問題（" + String(res.reason || "") + "），為了不讓整個網站停止更新，這次沒有寫入。請聯繫總管理員。", 11000);
       return;
@@ -4457,6 +4510,7 @@
   /* ---------- boot ---------- */
   // 清掉舊版（權杖存本機加密）留下的機密，遷移到新架構後這些不該再存在
   try{
+    localStorage.removeItem("member-directory-worker-url-v1");
     localStorage.removeItem("member-directory-gh-token-v1");
     localStorage.removeItem("member-directory-gh-token-enc-v1");
     localStorage.removeItem("member-directory-gh-settings-v1");
@@ -4510,7 +4564,7 @@
   byId("btn-publish").onclick = publish;
   byId("btn-settings").onclick = openSettings;
   byId("btn-discard").onclick = discardDraft;
-  byId("btn-logout").onclick = logout;
+  byId("btn-logout").onclick = () => logout(true);
   byId("btn-save").onclick = manualSave;
   byId("btn-csv-export").onclick = csvExport;
   byId("btn-missing").onclick = missingReport;
@@ -4523,17 +4577,22 @@
      上面那行 showLock() 是「預設鎖住」,安全的預設;但少了這裡的 hideLock(),
      30 分鐘的 session 等於形同虛設,每次重新整理都要再打一次帳密。
      角色相關的介面(哪些鈕該藏)也要在這裡跑一次,不然重整後會以總管理員的樣子顯示。 */
-  if(loadSession()){ hideLock(); applyRoleUI(); showWho(); bootData(); }
+  if(loadSession()){ scheduleExpiry(); hideLock(); applyRoleUI(); showWho(); bootData(); }
+  window.addEventListener("pageshow", () => {
+    if(!byId("lock-overlay").hidden) return;
+    if(!loadSession()) logout();
+    else scheduleExpiry();
+  });
   byId("btn-undo").onclick = undo;
   byId("btn-redo").onclick = redo;
-  byId("s-save").onclick = saveSettings;
+
   byId("s-cancel").onclick = closeSettings;
   byId("s-test").onclick = testConnection;
   byId("lock-enter").onclick = tryUnlock;
   byId("lock-user").addEventListener("keydown", e => { if(e.key === "Enter") byId("lock-pass").focus(); });
   byId("lock-pass").addEventListener("keydown", e => { if(e.key === "Enter") tryUnlock(); });
   showWho();
-  byId("s-worker-url").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); saveSettings(); } });
+
   byId("lock-setup").onclick = () => { openSettings(); };
   byId("perm-recheck").onclick = () => { hidePermBanner(); toast("已隱藏提醒，發布時若還有問題會再顯示"); };
   byId("settings-modal").addEventListener("click", e => { if(e.target.id === "settings-modal") closeSettings(); });

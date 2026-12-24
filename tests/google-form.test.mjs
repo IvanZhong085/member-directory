@@ -61,6 +61,57 @@ function fakeEvent(answers, destId) {
   }));
   return { response: { getItemResponses: () => items }, source: { getDestinationId: () => destId || "" } };
 }
+console.log("私有待認領、歸檔與分享設定（全程模擬）");
+{
+  const marker = "不寫入紀錄的測試內容";
+  const env = makeEnv({ RELAY_URL:"https://relay.example.test", INTAKE_SECRET:"test-only", ALERT_EMAIL:"alerts@example.test" });
+  env.LockService = {getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})};
+  let priv = false, empty = false;
+  const calls = [];
+  env.UrlFetchApp = { fetch(url,options) {
+    const body = JSON.parse(options.payload);
+    calls.push({url,body,redirect:options.followRedirects});
+    const out = url.endsWith("/ping") ? {ok:true,caps:{privatePending:priv}} :
+      body.checkQueueOnly ? {ok:true,queueEmpty:empty} : {ok:true,photos:0,pending:1};
+    return { getResponseCode:()=>200, getContentText:()=>JSON.stringify(out) };
+  }};
+  const event = fakeEvent({ [env.NEWMEMBER_Q.name]:marker });
+  env.onNewMemberSubmit(event);
+  ok("舊服務只詢問功能，既不傳申請也不附金鑰", calls.length === 1 && JSON.stringify(calls[0].body) === "{}" && env.__sent.length === 1);
+  ok("舊服務無法確認時不可清理", !env.pendingQueueEmpty_());
+  priv = true;
+  env.onNewMemberSubmit(event);
+  ok("私有待認領啟用後才送交資料", calls.at(-1).body.applicant?.name === marker);
+  ok("還有待審件不可清理", !env.pendingQueueEmpty_());
+  empty = true;
+  ok("明確確認清空後才可繼續檢查歸檔", env.pendingQueueEmpty_());
+  ok("申請與金鑰都不隨重新導向傳送", calls.every(c=>c.redirect === false));
+  env.UrlFetchApp.fetch = () => { throw new Error(marker); };
+  ok("網路失敗不可清理", !env.pendingQueueEmpty_());
+  ok("記錄不含姓名和密碼", !env.__logs.join("").includes(marker) && !env.__logs.join("").includes("test-only"));
+  env.__props.INTAKE_WINDOW = JSON.stringify(Array(60).fill(Date.now()));
+  const previous = calls.length;
+  env.onNewMemberSubmit(event);
+  ok("額滿時不傳送原始資料", !env.reserveIntake_() && calls.length === previous && env.__logs.join("").includes("暫不轉送"));
+  env.__props.INTAKE_WINDOW = JSON.stringify(Array(60).fill(Date.now()-3600010));
+  ok("一小時後名額恢復，計數不含姓名", env.reserveIntake_() && JSON.parse(env.__props.INTAKE_WINDOW).length === 1 && !env.__props.INTAKE_WINDOW.includes(marker));
+  env.LockService = {getScriptLock:()=>({tryLock:()=>false})};
+  ok("無法鎖定計數時保留表單回覆，避免超收", !env.reserveIntake_());
+  ok("不得透過非加密連線提交", !env.secureRelay_("http://relay.example.test"));
+}
+{
+  const env = makeEnv({ VISITOR_FORM_EDIT_URL:"mock", MEMBER_FORM_EDIT_URL:"mock", PHOTO_ARCHIVE_FOLDER_ID:"mock", ROSTER_SHEET_ID:"mock" });
+  const privateItem = { getSharingAccess:()=>"PRIVATE" }, other = { getSharingAccess:()=>"DOMAIN" };
+  env.DriveApp = { Access:{PRIVATE:"PRIVATE"}, getFileById:()=>privateItem, getFolderById:()=>other };
+  env.FormApp = { openByUrl:()=>({isPublishingSummary:()=>true,getDestinationId:()=>"hidden"}) };
+  const result = env.checkDirectoryPrivacy();
+  ok("區分未綁定、回覆摘要開啟與非限制共用資料夾", result.unknown===2 && result.checked===6 && result.review===3);
+  ok("非限制共用或無存取權均不歸檔", env.photoArchiveFolder_() === null);
+  env.DriveApp.getFolderById = ()=>privateItem;
+  ok("限制共用的歸檔資料夾可使用", env.photoArchiveFolder_() === privateItem);
+  ok("不把綁定位置寫入紀錄", !/mock|hidden/.test(env.__logs.join("")));
+}
+
 const FULL = { "姓名": "王小明", "電話": "0912345678", "LINE ID": "wang_ming", "職業": "室內設計", "引薦人姓名": "曾俊凱" };
 
 console.log("① 完整填答 → 一封信到 VISITOR_NOTIFY_EMAIL,內容齊全");
@@ -70,7 +121,7 @@ console.log("① 完整填答 → 一封信到 VISITOR_NOTIFY_EMAIL,內容齊全
   const m = env.__sent[0];
   ok("寄出 1 封", env.__sent.length === 1);
   ok("收件人是 VISITOR_NOTIFY_EMAIL", m && m.to === "host@example.com", m && m.to);
-  ok("主旨含姓名與職業", m && m.subject === "【來賓報名】王小明(室內設計)", m && m.subject);
+  ok("主旨不含填表人的資料", m && m.subject === "【來賓報名】有一筆新的參訪申請", m && m.subject);
   ok("內文含電話", m && m.body.includes("電話：0912345678"));
   ok("內文含 LINE ID", m && m.body.includes("LINE ID：wang_ming"));
   ok("內文含引薦人", m && m.body.includes("引薦人：曾俊凱"));
@@ -78,7 +129,7 @@ console.log("① 完整填答 → 一封信到 VISITOR_NOTIFY_EMAIL,內容齊全
   ok("內文含試算表連結", m && m.body.includes("https://docs.google.com/spreadsheets/d/SHEET123/edit"));
   ok("內文含不要轉寄的警語", m && m.body.includes("不要轉寄到群組"));
   ok("內文含共用頁尾", m && m.body.includes("Apps Script 自動寄出"));
-  ok("執行紀錄不含電話與 LINE", env.__logs.join("\n").includes("已寄到 host@example.com") && !env.__logs.join("\n").includes("0912345678") && !env.__logs.join("\n").includes("wang_ming"));
+  ok("執行紀錄僅顯示狀態，沒有姓名、聯絡方式或收件人", env.__logs.join("").includes("已寄出") && !/王小明|host@example|0912345678|wang_ming/.test(env.__logs.join("")));
 }
 
 console.log("② 收件人退路:VISITOR_NOTIFY_EMAIL → NOTIFY_EMAIL → ALERT_EMAIL → 擁有者");
@@ -114,7 +165,7 @@ console.log("④ 惡作劇填答:多行、超長的姓名不會撐爆主旨");
   env.onVisitorSubmit(fakeEvent({ ...FULL, "姓名": longName, "電話": "09\n12" }));
   const m = env.__sent[0];
   ok("主旨單行", m && !/[\r\n]/.test(m.subject));
-  ok("主旨截到 80 字加省略號", m && m.subject.includes("王".repeat(80) + "…") && m.subject.length < 120, m && m.subject.length);
+  ok("姓名在信內截到 80 字，主旨不帶入輸入", m && m.body.includes("王".repeat(80) + "…") && !m.subject.includes("王"), m && m.subject.length);
   ok("電話欄位壓成一行", m && m.body.includes("電話：09 12"));
 }
 
@@ -130,7 +181,7 @@ console.log("⑥ 題目標題有多餘空白或全形括號仍對得上;多出�
   const env = makeEnv({ ALERT_EMAIL: "a@example.com" });
   env.onVisitorSubmit(fakeEvent({ " 姓名 ": "李小華", "LINE  ID": "lee", "電話": "0900", "職業": "會計", "引薦人姓名": "", "額外的題目": "x" }));
   const m = env.__sent[0];
-  ok("姓名對得上", m && m.subject.includes("李小華"), m && m.subject);
+  ok("信內姓名對得上", m && m.body.includes("李小華"), m && m.subject);
   ok("LINE ID 對得上", m && m.body.includes("LINE ID：lee"));
   ok("多出來的題目不會出現在信裡", m && !m.body.includes("額外的題目"));
 }
@@ -186,11 +237,11 @@ console.log("⑪ setupVisitorNotify 沒有表單編輯網址 → 明確的錯誤
   ok("沒裝觸發器、沒寄信", env.__triggers.length === 0 && env.__sent.length === 0);
 }
 
-console.log("⑫ 需要重新授權時:印授權網址、不寄測試信");
+console.log("⑫ 需要重新授權時:提示執行授權函式，不印授權網址、不寄測試信");
 {
   const env = makeEnv({ ALERT_EMAIL: "a@example.com" }, { needsReauth: true, triggers: ["onVisitorSubmit"] });
   env.checkVisitorNotify();
-  ok("印出授權網址", env.__logs.some(l => l.includes("https://example.test/auth")));
+  ok("提示透過編輯器授權，紀錄不含網址", env.__logs.some(l => l.includes("authorizeDirectory")) && !env.__logs.join("").includes("https://example.test/auth"));
   ok("不寄測試信", env.__sent.length === 0);
 }
 
@@ -528,7 +579,7 @@ function addUploads(form, titles = UPLOAD_TITLES) {
 const jpegOf = (id, size = 2000) => {
   const fill = Buffer.alloc(size, 0);
   for (let i = 0; i < size; i++) fill[i] = (id.charCodeAt(i % id.length) + i) & 0xff;
-  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), fill, Buffer.from([0xff, 0xd9])]);
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 2]), fill.map(b=>b===255?254:b), Buffer.from([0xff, 0xd9])]);
 };
 function putPhoto(env, id, o = {}) {
   const f = { bytes: o.bytes || jpegOf(id, o.size), mime: o.mime || "image/jpeg", noThumb: !!o.noThumb };
@@ -739,7 +790,7 @@ console.log("⑱ 送出:body 的格式、先記後送、紀錄與信件不含內
   ok("成功後不在補送清單", !failedRid(env, rid));
   const m = env.__st.sent[0];
   ok("成功通知寄 NOTIFY_EMAIL", env.__st.sent.length === 1 && m.to === "leaders@example.com");
-  ok("成功通知主旨與內文照定稿", m && m.subject === "【會員名錄】有夥伴送來資料更新：A1・曾俊凱" && m.body.includes("目前共 3 筆待審核（最久的已等 2 天）") && m.body.includes(SITE + "admin.html"), m && m.body);
+  ok("成功通知主旨與內文照定稿", m && m.subject === "【會員名錄】有夥伴送來資料更新" && m.body.includes("目前共 3 筆待審核（最久的已等 2 天）") && m.body.includes(SITE + "admin.html"), m && m.body);
   const leak = ["雲榮肉品有限公司Q", "第一項Q", "私人備註ABC", SECRET, "佔位字內容Q", "不合格網址內容Q", token];
   ok("★ 執行紀錄不含欄位內容、備註、secret、連結代碼", leak.every(x => !logText(env).includes(x)), leak.filter(x => logText(env).includes(x)).join(","));
   ok("★ 通知信不含欄位內容、備註、secret", leak.every(x => !mailText(env).includes(x)));
@@ -992,7 +1043,7 @@ console.log("㉖ 通知節流:成功 6 小時一封;額度 < 20 只寄系統類;
   ok("★ 兩筆成功只寄 1 封", env.__st.sent.length === 1);
   env.__props.UPDATE_NOTIFY_LAST_AT = String(Number(env.__props.UPDATE_NOTIFY_LAST_AT) - 6 * HOUR - 1000);
   answer(env, form, { [NAME_Q]: "B2・陳美玲", "所屬公司": "z" });
-  ok("6 小時後再寄 1 封", env.__st.sent.length === 2 && env.__st.sent[1].subject.includes("B2・陳美玲"));
+  ok("6 小時後再寄 1 封", env.__st.sent.length === 2 && env.__st.sent[1].body.includes("B2・陳美玲") && !env.__st.sent[1].subject.includes("陳美玲"));
 }
 {
   const env = makeUpd();
@@ -1087,7 +1138,7 @@ console.log("㉙ member_not_found:寄 NOTIFY,教怎麼指定名字補送;歸到�
   env.__st.worker = workerSays(404, "member_not_found");
   const { rid } = answer(env, form, { [NAME_Q]: "A1・王大明", "所屬公司": "x" });
   const m = env.__st.sent[0];
-  ok("寄給 NOTIFY_EMAIL", m && m.to === "leaders@example.com" && m.subject === "【會員名錄】夥伴資料更新沒有送進後台：A1・王大明", m && m.subject);
+  ok("寄給 NOTIFY_EMAIL", m && m.to === "leaders@example.com" && m.subject === "【會員名錄】夥伴資料更新沒有送進後台", m && m.subject);
   ok("★ 內文有回應 ID 和 resendMemberUpdate(\"{rid}\", \"A1・正確姓名\")", m && m.body.includes("回應 ID：" + rid) && m.body.includes('resendMemberUpdate("' + rid + '", "A1・正確姓名")'));
   ok("內文寫明不會自動補送", m && m.body.includes("這一類不會自動補送"));
   ok("內文原因照對照表", m && m.body.includes("原因：名錄上找不到這位（可能剛改名、被刪除，或選錯人）（錯誤碼 member_not_found）"));

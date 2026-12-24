@@ -10,7 +10,7 @@ name: 同步網站資料
 on:
   push:
     branches: [main]
-    paths: ['data/**', 'images/**', 'site-config.js', 'tools/build-member-pages.mjs', 'tools/directory-*.mjs', 'tools/stamp-member-count.mjs', 'index.html', 'visitor.html']
+    paths: ['data/**', 'images/**', 'site-config.js', 'tools/build-member-pages.mjs', 'tools/build-data.mjs', 'tools/build-roster.mjs', 'csv-schema.js', 'tools/directory-*.mjs', 'tools/stamp-member-count.mjs', 'index.html', 'visitor.html']
   workflow_dispatch:
     inputs:
       allow_shrink:

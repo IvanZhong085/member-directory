@@ -157,5 +157,42 @@ try {
     await page.context().close();
     console.log("✓ " + width + "px 分會指南 → 食品 → 夥伴 → 席次 → 報名提示 → 小組");
   }
+  {
+    const page = await open(true, 390);
+    const bodies = [];
+    await page.route(SITE.RELAY_URL + "/visitor", async route => {
+      bodies.push(route.request().postDataJSON());
+      return route.fulfill({json:{ok:true}, headers:{"Access-Control-Allow-Origin":"*"}});
+    });
+    for(const accept of [false,true]){
+      await page.goto(base + "privacy.html");
+      await page.goto(base + "visitor.html#q=OnlyWithConsent");
+      await page.locator("#cta-form").waitFor();
+      assert.equal(page.url().includes("OnlyWithConsent"),false);
+      assert.equal(await page.locator("#v-include").isChecked(),false);
+      if(accept) await page.check("#v-include");
+      for(const field of ["name","phone","line","job"]) await page.fill("#v-"+field,"測試用");
+      await page.click("#cta-submit");
+      await page.locator("#cta-msg.ok").waitFor();
+      assert.equal(bodies.at(-1).referrer.includes("OnlyWithConsent"),accept);
+      assert.equal(await page.locator("script[src*=analytics]").count(),0);
+      assert.equal(await page.inputValue("#v-phone"),"");
+    }
+    await page.goto(base + "privacy.html");
+    await layout(page);
+    assert.equal(await page.locator("#contact-link").getAttribute("href"),SITE.FACEBOOK_URL);
+    for(const path of ["admin.html","visitor.html"]){
+      await page.evaluate(url=>{
+        const frame=document.createElement("iframe");
+        frame.src=url; document.body.appendChild(frame);
+      },base+path);
+      const child=page.frameLocator("iframe");
+      await child.getByText(/獨立分頁/).waitFor();
+      assert.equal(await child.locator("#lock-pass,#cta-form").count(),0);
+      await page.locator("iframe").evaluate(el=>el.remove());
+    }
+    await page.context().close();
+    console.log("✓ 僅勾選後送出搜尋詞，報名不載入分析程式，欄位送出後清空");
+  }
   assert.deepEqual(errors, []);
 } finally { await browser.close(); server.close(); }
