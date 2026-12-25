@@ -316,31 +316,24 @@
     document.querySelectorAll(".adm-wrap, .adm-actions").forEach(el => { el.inert = syncing; });
     if(syncing) saveState.textContent = "同步最新資料中…";
   }
-  /* 有快取(或這個範圍的草稿)就先畫出來;回傳有沒有畫。只動畫面用的 DATA/PENDING,
-     不碰任何版本基準 —— loadData() 回來會整份蓋掉。 */
+  /* 有公開快取就先預覽，不碰任何版本基準。同步後重新綁定可編輯的表單。 */
   function paintFromCache(){
-    // 伺服器確認登入前，只畫已公開的資料。草稿等同步成功後再復原。
-    let data = null;
-    if(!data){
-      const c = paintSource();
-      if(!c) return false;
-      try{
-        const index = JSON.parse(c.files[INDEX_PATH]);
-        const out = [];
-        for(const e of wantedEntries(index)){
-          const t = c.files[dataPathOf(e.code)];
-          if(typeof t !== "string") return false;
-          out.push(groupFromFile(e, JSON.parse(t)));
-        }
-        if(!out.length) return false;
-        data = out;
-      }catch(e){ return false; }
-    }
+    const c = paintSource();
+    if(!c) return;
+    const data = [];
+    try{
+      const index = JSON.parse(c.files[INDEX_PATH]);
+      for(const e of wantedEntries(index)){
+        const t = c.files[dataPathOf(e.code)];
+        if(typeof t !== "string") return;
+        data.push(groupFromFile(e, JSON.parse(t)));
+      }
+    }catch(e){ return; }
+    if(!data.length) return;
     DATA = data; PENDING = [];
     fixSelected();
     setSyncing(true);
     renderAll();
-    return true;
   }
 
   /* 依角色載入:總管理員 13 個檔,組長 2 個(結構 + 自己那組)
@@ -4521,9 +4514,7 @@
        同一個範圍只讓一個分頁自動存草稿,見 startTabGuard()。 */
     lockDraftScope();
     startTabGuard();
-    /* 秒開:有上次的資料就先畫(編輯區暫時 inert),最新版回來後只在資料真的不同時才整份重畫 */
-    const painted = paintFromCache();
-    const paintedKey = painted ? JSON.stringify({ data: DATA, pending: PENDING, selected, role: myRole(), updLink: updateLinkEnabled() }) : "";
+    paintFromCache();
     try{
       await loadData();
     }catch(e){
@@ -4535,12 +4526,9 @@
     if(syncing){ setSyncing(false); saveState.textContent = "就緒"; }
     tryLoadDraft();
     fixSelected();
-    const liveKey = painted ? JSON.stringify({ data: DATA, pending: PENDING, selected, role: myRole(), updLink: updateLinkEnabled() }) : "";
-    if(painted && paintedKey === liveKey){
-      applyRoleUI(); renderDash(); renderPending(); validate();
-    } else {
-      renderAll(); validate();
-    }
+    // 同步及草稿復原會換掉 DATA。即使文字相同，預覽的輸入事件仍指向舊物件，
+    // 須重新綁定，才能將更換的照片與文字送進同一份草稿和發布確認。
+    renderAll(); validate();
     renderMergeNotice();      // 舊草稿合併的說明(沒有就收起來)
     // 登入當下資料還沒抓回來,組長的組名查不到(會顯示「找不到此組」),載完要再寫一次
     showWho();
