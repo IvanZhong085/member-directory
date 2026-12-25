@@ -359,9 +359,7 @@ function timingSafeEqual(a, b){
    而不是丟出一個沒人看得懂的例外——寧可「暫時登不進去」也不要「悄悄關掉防暴力破解」。 */
 function requireKV(env){
   if(!env.RATE_LIMIT || typeof env.RATE_LIMIT.get !== "function"){
-    const e = new Error("rate_limit_kv_missing");
-    e.code = "rate_limit_kv_missing";
-    throw e;
+    throw Object.assign(new Error("rate_limit_kv_missing"), { code:"rate_limit_kv_missing" });
   }
 }
 async function checkRateLimit(env, ip){
@@ -998,7 +996,7 @@ async function parseOnePhoto(value, maxBytes){
   if(!bytes.length) return { ok:false, error:"empty" };
   const cap = maxBytes || PENDING_IMG_BYTES_MAX;
   if(bytes.length > cap){
-    return { ok:false, error:"too_large", bytes: bytes.length, max: cap };
+    return { ok:false, error:"too_large", byteCount: bytes.length, max: cap };
   }
   return { ok:true, bytes, mime, sha256: await sha256Hex(bytes) };
 }
@@ -1020,7 +1018,7 @@ async function parsePendingPhotos(raw, maxBytes){
     if(!r.ok){
       return { ok:false, error: r.error === "too_large" ? "pending_image_too_large" : "invalid_pending_image",
                field: s.field + (s.index >= 0 ? "[" + s.index + "]" : ""),
-               reason: r.error, bytes: r.bytes, max: r.max };
+               reason: r.error, bytes: r.byteCount, max: r.max };
     }
     total += r.bytes.length;
     if(out.length >= PENDING_IMG_COUNT_MAX){
@@ -1100,7 +1098,9 @@ async function readApplicants(env, bytes){
   if(!Array.isArray(rows) || rows.length > MAX_PENDING) return {error:"pending_unreadable"};
   const result = await Promise.all(rows.map(row => loadApplicant(env, row)));
   const failed = result.find(item => item.error);
-  return failed || {list:result.map(item => item.entry)};
+  // 任何一筆讀不到就只交回錯誤代碼，不回傳不完整的清單。
+  if(failed) return {error:failed.error};
+  return {list:result.map(item => item.entry)};
 }
 
 async function handleIntake(request, env){
@@ -1300,10 +1300,10 @@ async function handleRead(request, env){
       return {p, data:{exists:true, text:"[]\n"}};
     }
     const r = await ghReadFile(env, headers, p);
-    if(!r.ok) return { p, err: r };
+    if(!r.ok) return { p, err:r.error || "github_read_failed", status:r.status };
     if(p === PENDING_PATH){
       const pending = await readApplicants(env, r.bytes);
-      if(pending.error) return {p, err:pending};
+      if(pending.error) return {p, err:pending.error};
       return {p, data:{exists:true, text:JSON.stringify(pending.list, null, 2) + "\n"}};
     }
     return {
@@ -1317,7 +1317,7 @@ async function handleRead(request, env){
     };
   }));
   for(const item of results){
-    if(item.err) return json(env, { ok:false, error:item.err.error, path:item.p, status:item.err.status }, 502);
+    if(item.err) return json(env, { ok:false, error:item.err, path:item.p, status:item.status }, 502);
     files[item.p] = item.data;
   }
   return json(env, { ok:true, files });
@@ -1906,7 +1906,7 @@ async function handlePublish(request, env){
         if(raw.length > MAX_DATA_BYTES){
           return json(env, { ok:false, error:"data_file_too_large", path:f.path, size:raw.length, max:MAX_DATA_BYTES }, 413);
         }
-        text = new TextDecoder("utf-8", { fatal:true }).decode(raw);
+        text = new TextDecoder("utf-8", { fatal:true, ignoreBOM:false }).decode(raw);
       }catch(e){ return json(env, { ok:false, error:"bad_file_content", path: f.path }, 400); }
       const why = checkDataFileBody(f.path, text);
       if(why) return json(env, { ok:false, error:"bad_data_file", path: f.path, reason: why }, 400);
@@ -2359,7 +2359,7 @@ function normUpdateValue(field, v){
    審核畫面會標示這一欄並預設不勾 —— 截斷是「默默改掉夥伴寫的內容」,要讓組長先跟本人確認。 */
 function overLimit(field, v){
   const c = canonUpdateValue(field, v);
-  if(isUpdateListField(field)){
+  if(Array.isArray(c)){
     if(c.length > INTAKE_LIST_MAX) return { total:c.length, kept:INTAKE_LIST_MAX, unit:"項" };
     const longest = c.reduce((n, x) => Math.max(n, x.length), 0);
     if(longest > INTAKE_TEXT_MAX) return { total:longest, kept:INTAKE_TEXT_MAX, unit:"字" };
@@ -3254,9 +3254,14 @@ async function handleMemberUpdateApply(request, env){
       for(const f of active){
         let nv;
         if(choices[f] === "append"){
-          const merged = canonUpdateValue(f, member[f]).map(x => str(x));
+          const current = canonUpdateValue(f, member[f]);
+          const incoming = canonUpdateValue(f, changes[f]);
+          if(!Array.isArray(current) || !Array.isArray(incoming)){
+            return json(env, {ok:false, error:"bad_choice", field:f}, 400);
+          }
+          const merged = current.map(x => str(x));
           const seen = new Set(merged);
-          for(const t of canonUpdateValue(f, changes[f]).map(x => str(x))){
+          for(const t of incoming.map(x => str(x))){
             if(t && !seen.has(t)){ seen.add(t); merged.push(t); }
           }
           if(merged.length > INTAKE_LIST_MAX){
@@ -3266,7 +3271,7 @@ async function handleMemberUpdateApply(request, env){
         } else {
           nv = normUpdateValue(f, changes[f]);
           if(!canonUpdateValue(f, nv).length) return json(env, { ok:false, error:"bad_choice", field:f, reason:"empty" }, 400);
-          if(f === "website" && !/^https?:\/\/[^\s]{1,300}$/.test(nv)){
+          if(f === "website" && (typeof nv !== "string" || !/^https?:\/\/[^\s]{1,300}$/.test(nv))){
             return json(env, { ok:false, error:"bad_choice", field:f, reason:"bad_website" }, 400);
           }
         }
