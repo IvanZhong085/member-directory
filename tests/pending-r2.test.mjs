@@ -149,8 +149,12 @@ hr("⑥ 認領成功的完整流程");
     applicant: Object.assign({ name:"待認領的人", title:"t" }, sevenPhotos("d")) });
   const pid = pendOf(gh)[0].ticket;
   const headBefore = gh.head;
+  const saved = r2.keys().length, blobs = gh.blobs.size;
+  const denied = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  chk("有照片的認領未確認時，申請與照片仍在，沒有建立公開檔案", denied.error === "photo_consent_required" &&
+    r2.keys().length === saved && gh.blobs.size === blobs && headBefore === gh.head);
 
-  const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   const files = gh.files();
   const a1 = JSON.parse(files.get("data/a1.json"));
   const commits = [];
@@ -181,7 +185,7 @@ hr("⑦ 認領時 Git 更新失敗");
   gh.install({ before: async (u, method) => {
     if(u.includes("/git/refs/") && method === "PATCH") throw new Error("ref 更新失敗");
   }});
-  const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   chk("回報失敗", r.ok !== true, r.error);
   chk("★ pending 記錄保留", pendOf(gh).length === 1);
   chk("★ R2 物件保留(沒有被提前刪掉)", r2.keys().length === keysBefore, `${r2.keys().length}/${keysBefore}`);
@@ -205,8 +209,8 @@ hr("⑧ 兩位組長同時認領同一筆");
     if(u.includes("/git/refs/") && method === "PATCH") await gate;
   }});
   const [rA, rB] = await Promise.all([
-    post(env, "/claim", { session:sLeader,  pid }).then(x => x.json()),
-    post(env, "/claim", { session:sLeaderB, pid }).then(x => x.json()),
+    post(env, "/claim", { photoConsentConfirmed:true, session:sLeader,  pid }).then(x => x.json()),
+    post(env, "/claim", { photoConsentConfirmed:true, session:sLeaderB, pid }).then(x => x.json()),
   ]);
   const a1 = JSON.parse(gh.files().get("data/a1.json"));
   const b1 = JSON.parse(gh.files().get("data/b1.json"));
@@ -227,7 +231,7 @@ hr("⑨ R2 物件缺失 / 內容被竄改");
     if(mode === "missing") r2.objects.delete(a.photoRefs.image.key);
     else r2.corrupt(a.photoRefs.image.key, Buffer.alloc(5000, 7));
 
-    const r = await (await post(env, "/claim", { session:sLeader, pid:a.pid })).json();
+    const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:a.pid })).json();
     const expect = mode === "missing" ? "pending_image_missing" : "pending_image_corrupt";
     chk(`★ ${mode} → 回 ${expect} 並擋下`, r.error === expect, r.error);
     chk("pending 保留,沒有建出缺圖成員", pendOf(gh).length === 1 &&
@@ -245,10 +249,10 @@ hr("⑩ 明知缺圖仍要認領");
   const a = privateRows(gh,r2)[0];
   r2.objects.delete(a.photoRefs.image.key);
 
-  const blocked = await (await post(env, "/claim", { session:sLeader, pid:a.pid })).json();
+  const blocked = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:a.pid })).json();
   chk("★ 預設擋下(不是預設放行)", blocked.error === "pending_image_missing");
 
-  const r = await (await post(env, "/claim", { session:sLeader, pid:a.pid, allowMissingImages:true })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:a.pid, allowMissingImages:true })).json();
   const m = JSON.parse(gh.files().get("data/a1.json")).members[0];
   chk("★ 明確送 allowMissingImages 才會成功", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("★ 結果留下可見的 warning", Array.isArray(r.warnings) && r.warnings.length > 0 &&
@@ -267,7 +271,7 @@ hr("⑪ 舊格式(data URL)的申請仍可認領");
   }], null, 2) + "\n";
   const gh = new FakeGitHub(files); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const r = await (await post(env, "/claim", { session:sLeader, pid:"p_legacy1" })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:"p_legacy1" })).json();
   const a1 = JSON.parse(gh.files().get("data/a1.json"));
   chk("★ 舊格式仍然認領得動", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("照片有被寫成 images/ 實體檔", !!a1.members[0].image && gh.files().has("images/" + a1.members[0].image));
@@ -292,7 +296,7 @@ hr("⑫ 被動過手腳的 photoRefs");
     }], null, 2) + "\n";
     const gh = new FakeGitHub(files); gh.install();
     const r2 = new FakeR2(); const env = makeEnv(r2);
-    const r = await (await post(env, "/claim", { session:sLeader, pid:"p_a" })).json();
+    const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:"p_a" })).json();
     chk("★ " + label + " → 被擋下", r.ok !== true && r.error === "pending_image_forbidden", r.error);
   }
   // 錯誤的 bytes / hash 也要被擋(內容正確但 metadata 不符)
@@ -303,7 +307,7 @@ hr("⑫ 被動過手腳的 photoRefs");
   const list = privateRows(gh,r2);
   list[0].photoRefs.image.bytes = 999;
   await changePrivate(r2,list[0]);
-  const r = await (await post(env, "/claim", { session:sLeader, pid:list[0].pid })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:list[0].pid })).json();
   chk("★ bytes 對不上 → pending_image_corrupt", r.error === "pending_image_corrupt", r.error);
 }
 
@@ -333,7 +337,7 @@ hr("⑬ ★ 子請求預算(7 張照片 + ref 競爭)");
       }
     }});
     gh.subrequests = 0;
-    const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
+    const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
     chk(`★ ${races} 次 ref 競爭 → 子請求 ≤ 50`, gh.subrequests <= 50 && r.ok === true,
         `用了 ${gh.subrequests} 個(R2 呼叫 ${r2.calls.length} 次,不計入)`);
   }
@@ -362,7 +366,7 @@ hr("⑭ ★ 重試期間分組檔被別人改過(不得覆蓋競爭者)");
       gh.commits.set("cRace", { tree:t, parent:gh.head, message:"競爭者" }); gh.head = "cRace";
     }
   }});
-  const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   const a1 = JSON.parse(gh.files().get("data/a1.json"));
   const names = a1.members.map(m => m.name);
   chk("認領成功", r.ok === true, JSON.stringify(r).slice(0, 60));
@@ -392,7 +396,7 @@ hr("⑮ ★ 重試期間同一筆申請被改過(不得混用快照)");
       gh.commits.set("cEdit", { tree:t, parent:gh.head, message:"改申請" }); gh.head = "cEdit";
     }
   }});
-  const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   const a1 = JSON.parse(gh.files().get("data/a1.json"));
   const mixed = a1.members.length > 0 && a1.members[0].name === "舊姓名";
   chk("★ 不得用舊快照建卡", !mixed, mixed ? "用了舊姓名建卡" : "沒有混用");
@@ -434,10 +438,10 @@ hr("⑱ ★ R2 讀取故障(不是缺圖)");
   const pid = pendOf(gh)[0].ticket;
   r2.fail = { op:"get", key:privateRows(gh,r2)[0].photoRefs.image.key };                        // 持續丟錯(服務故障,不是物件不存在)
 
-  const first = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const first = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   chk("★ 回 pending_image_store_failed 而不是 missing",
       first.error === "pending_image_store_failed", first.error);
-  const forced = await (await post(env, "/claim", { session:sLeader, pid, allowMissingImages:true })).json();
+  const forced = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid, allowMissingImages:true })).json();
   chk("★ allowMissingImages 也不能覆寫服務故障",
       forced.error === "pending_image_store_failed", forced.error);
   chk("★ R2 物件沒有被刪掉", r2.objects.size === 2, r2.objects.size + " 個");
@@ -457,7 +461,7 @@ hr("⑲ ★ 舊格式大圖仍然認領得出來");
   const files = baseFiles(); files["data/_pending.json"] = JSON.stringify(legacy, null, 2) + "\n";
   const gh = new FakeGitHub(files); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const r = await (await post(env, "/claim", { session:sLeader, pid:"p_big1" })).json();
+  const r = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:"p_big1" })).json();
   const m = JSON.parse(gh.files().get("data/a1.json")).members[0];
   chk("★ 舊格式大圖可以直接認領", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("★ 照片沒有靜默變成空的", !!(m && m.image) && gh.files().has("images/" + m.image),
@@ -777,7 +781,7 @@ hr("㉛ ★ 超過 1MB 的待認領區(原始 bug 的原形)");
   chk("待審資料不提供一般發布基準", !got.hash && !got.blobSha);
 
   /* ② /claim:照片要一張不少地落進 images/,而且待認領區要清空。 */
-  const cl = await (await post(env, "/claim", { session:sLeader, pid:"p_big1mb" })).json();
+  const cl = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid:"p_big1mb" })).json();
   const a1 = JSON.parse(gh.files().get("data/a1.json"));
   const m = a1.members[0];
   chk("★ 1.5MB 的舊格式申請認領得出來", cl.ok === true, JSON.stringify(cl).slice(0, 70));
@@ -824,7 +828,7 @@ for(const evil of ["constructor", "toString", "valueOf", "hasOwnProperty", "__pr
       pv.status === 502 && /json/.test(ct), `HTTP ${pv.status} ${ct}`);
 
   // ② 認領:必須整筆擋下,而不是寫出一個副檔名怪異的檔案
-  const cl = await (await post(env, "/claim", { session:sLeader, pid })).json();
+  const cl = await (await post(env, "/claim", { photoConsentConfirmed:true, session:sLeader, pid })).json();
   chk(`★ "${evil}" → 認領被擋下(pending_image_corrupt)`,
       cl.ok !== true && cl.error === "pending_image_corrupt", JSON.stringify(cl).slice(0, 70));
   const bad = [...gh.files().keys()].filter(k => k.startsWith("images/") && !/\.(jpg|png|webp)$/.test(k));

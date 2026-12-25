@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { TEST_ACCOUNTS, FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
+import { TEST_ACCOUNTS, FakeGitHub, FakeR2, jpegFixture, loadWorker } from "./github-model.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs);
@@ -287,6 +287,28 @@ hr("⑬ 同時申請和認領，另一筆仍在私有儲存");
   const read = await (await post("/read",{session:sLeaderA,privatePending:true,paths:["data/_pending.json"]})).json();
   const privateRows = JSON.parse(read.files["data/_pending.json"].text);
   chk("只保留另一筆私人申請",privateRows.length === 1 && privateRows[0].name === "仍在私有待審區");
+}
+
+hr("⑭ 同時送出兩組照片，確認僅對當次發布有效");
+{
+  const gh = new FakeGitHub(base()); gh.install();
+  const payload = (code,gid,confirmed) => {
+    const path = "data/"+code+".json", id = gid+"_m1", card = id+"_card_abcdef1234.jpg";
+    return {session:sOwner, photoConsentConfirmed:confirmed, baseHashes:{[path]:sha256(gh.files().get(path))},
+      files:[{path,contentB64:enc(grp("組長",[{id, name:"測試", card}]))},
+        {path:"images/"+card, contentB64:enc(jpegFixture(Buffer.from(gid.repeat(20))))}]};
+  };
+  const old = payload("a1","g1",undefined), reviewed = payload("b1","g2",true);
+  const a1 = gh.files().get("data/a1.json"), count = gh.blobs.size;
+  for(const photoConsentConfirmed of [false,"true",1]){
+    const denied = await (await post("/publish",{...old,photoConsentConfirmed})).json();
+    chk("未明確確認不能上傳圖檔或組檔",denied.error === "photo_consent_required" && gh.blobs.size === count);
+  }
+  const [blocked,approved] = await Promise.all([old,reviewed].map(p=>post("/publish",p).then(r=>r.json())));
+  chk("舊分頁沒有本次確認，原組檔未變",blocked.error === "photo_consent_required" &&
+    gh.files().get("data/a1.json") === a1 && !gh.files().has(old.files[1].path));
+  chk("只有已確認的組別上線",approved.ok && gh.files().has(reviewed.files[1].path));
+  chk("同一位管理員重試時仍要確認",(await (await post("/publish",old)).json()).error === "photo_consent_required");
 }
 
 console.log(`\n${fail===0 ? "✅ 全數通過" : "❌ 有失敗"}:${pass} 通過 / ${fail} 失敗\n`);

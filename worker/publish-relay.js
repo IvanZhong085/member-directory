@@ -411,7 +411,7 @@ async function handlePing(request, env){
               一定要先確認這一項,否則 Apps Script 送來的申請會被 503 擋下。 */
            pendingImages: env.PENDING_IMAGES ? PENDING_IMAGE_CAPABILITY : false,
            privatePending: !!env.PENDING_IMAGES,
-           accountSession: true,
+           accountSession: true, photoConsent: true,
            /* 夥伴資料更新(/member-update*)。待審核存在同一個 R2 bucket 的 updates/ 底下,
               所以同樣跟著 binding 走、不寫死 true:沒綁 R2 時這幾支一律 503,回報 true
               只會讓後台與 Apps Script 打一輪注定失敗的請求。 */
@@ -1831,6 +1831,7 @@ async function handleClaim(request, env){
     const r = await commitWithVersionCheck(env, headers, {
       files, remove: [], baseHashes:{}, baseBlobShas, blobCache,
       assetPaths: files.filter(f => !f.path.startsWith("data/")).map(f => f.path), sess,
+      photoConsentConfirmed: body.photoConsentConfirmed,
       message: "認領新夥伴：" + code.toUpperCase(),
     });
     if(r.ok){
@@ -1871,9 +1872,7 @@ async function handlePublish(request, env){
      唯讀帳號仍然可以往 repo 塞圖片。前端把按鈕藏起來不算數,真正的界線在這一行。 */
   if(isViewerSession(sess)) return json(env, { ok:false, error:"read_only" }, 403);
 
-  // 誰發布的:記進 commit 訊息。帳號在登入時已過 USERNAME_RE(無空白/控制字元)且長度受限,
-  // 這裡再截一次長度,確保任何情況下都不會把奇怪的東西寫進 git 歷史。
-
+  // 公開提交僅說明變更類型，管理帳號及這次確認均不寫入公開檔案。
 
   /* data.js 現在是由 GitHub Action 從 data/*.json 合併產生的產出物,沒有人該直接寫它。
      舊版編輯頁(還開著沒重新整理的分頁)會送 content;明確擋下並請他重新整理,
@@ -1938,6 +1937,7 @@ async function handlePublish(request, env){
     files: fileList, remove: removePaths.list, baseHashes, sess,
     baseBlobShas: (body && typeof body.baseBlobShas === "object" && body.baseBlobShas) || {},
     assetPaths: fileList.filter(f => !f.path.startsWith("data/")).map(f => f.path),
+    photoConsentConfirmed: body.photoConsentConfirmed,
     message: "更新會員名錄・" + label,
   });
   if(!r.ok) return json(env, r.body, r.status);
@@ -2122,9 +2122,11 @@ function canPublishImage(path, b){
   return false;
 }
 
-function checkNewImages(files){
+function checkNewImages(files, photoConsentConfirmed){
   const images = files.filter(f => !f.remove && f.path.startsWith("images/"));
   if(!images.length) return null;
+  // 只接受發布人針對這批圖檔的明確確認。舊分頁缺少確認時，在建立公開檔案前整批停止。
+  if(photoConsentConfirmed !== true) return "photo_consent_required";
   const refs = new Set();
   for(const f of files){
     if(f.remove || !/^data\/[a-z0-9]+\.json$/.test(f.path)) continue;
@@ -2217,7 +2219,7 @@ async function commitWithVersionCheck(env, headers, opts){
     if(bad) return bad;
 
     if(!made){
-      const issue = checkNewImages(files);
+      const issue = checkNewImages(files, opts.photoConsentConfirmed);
       if(issue) return {ok:false,status:400,body:{ok:false,error:issue}};
       made = await ghCreateBlobs(env, headers, files, opts.blobCache);
       if(!made.ok) return { ok:false, status:502, body:{ ok:false, error:made.error, status:made.status } };
@@ -3317,6 +3319,7 @@ async function handleMemberUpdateApply(request, env){
         baseHashes:{}, baseBlobShas:{ [dataPath]: read.sha }, blobCache, assetPaths: imgFiles.map(x => x.path), sess,
         indexCache: idx.sha ? { sha: idx.sha, text: idx.text } : undefined,
         maxTries: 1,
+        photoConsentConfirmed: body.photoConsentConfirmed,
         message: "夥伴資料更新：" + code,
       });
       // h.

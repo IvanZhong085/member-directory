@@ -2429,7 +2429,10 @@
   let publishing = false;
   const publicNotice = "請先確認本人同意公開這些資料，並檢查照片、名片、QR Code 與文字中是否有私人電話、住址或他人資料。公開後可被搜尋、下載，舊版本可能留存。";
   const photoNotice = "本次未發布。請確認圖片已連結到該位夥伴，重新匯出不含定位、拍攝或文字附加資訊的 JPG、PNG 或 WebP，再上傳。";
-  function imageNeedsReview(err){ return err === "photo_review_required" || err === "photo_not_linked"; }
+  function imageReviewMessage(err){
+    if(err === "photo_consent_required") return "本次未發布。請保留草稿，重新整理後，確認本人同意公開這批圖片再送出。";
+    return err === "photo_review_required" || err === "photo_not_linked" ? photoNotice : "";
+  }
 
   async function publish(){
     if(publishing) return false;
@@ -2469,8 +2472,9 @@
         return false;
       }
       const payload = await buildPublishPayload();
-      if(payload.files.some(f => f.path.startsWith("images/")) &&
-         !confirm(publicNotice + "\n\n已完成確認，要發布這批照片嗎？")) return false;
+      const hasNewPhotos = payload.files.some(f => f.path.startsWith("images/"));
+      const photoConsentConfirmed = hasNewPhotos && confirm(publicNotice + "\n\n已完成確認，要發布這批照片嗎？");
+      if(hasNewPhotos && !photoConsentConfirmed) return false;
       if(!payload.files.length){
         toast("沒有偵測到任何變更，不需要發布");
         return false;
@@ -2550,7 +2554,7 @@
         .filter(f => f.path.startsWith("images/"))
         .map(f => f.path.slice("images/".length));
       const res = await workerFetch("/publish", {
-        session, files: payload.files, remove: payload.remove, baseHashes, baseBlobShas,
+        session, files: payload.files, remove: payload.remove, baseHashes, baseBlobShas, photoConsentConfirmed,
       });
       if(res.ok){
         Object.assign(baseHashes, res.newHashes || {});
@@ -2608,8 +2612,8 @@
         toast("分組代號「" + String(res.path || "").replace(/^data\/|\.json$/g, "") +
               "」不合法，這次修改「沒有」上線。代號只能用英文字母或數字，改好再發布一次（草稿都還在）。",
               {warn:true, duration:10000});
-      } else if(imageNeedsReview(res.error)){
-        toast(photoNotice, {warn:true,duration:12000});
+      } else if(imageReviewMessage(res.error)){
+        toast(imageReviewMessage(res.error), {warn:true,duration:12000});
       } else if(res.error === "bad_data_file"){
         toast("資料內容不符合規則（" + String(res.reason || "") + "），這次修改「沒有」上線。" +
               "請先「下載備份」，再把該筆資料改回正常值（草稿都還在）。", {warn:true, duration:10000});
@@ -3345,9 +3349,10 @@
       return;
     }
     const name = PENDING[i].name || "新夥伴";
-    if(!confirm(publicNotice + "\n\n認領後會直接上線。確定要公開「" + name + "」的資料嗎？")) return;
+    const photoConsentConfirmed = confirm(publicNotice + "\n\n認領後會直接上線。確定要公開「" + name + "」的資料嗎？");
+    if(!photoConsentConfirmed) return;
     toast("認領中…");
-    let res = await workerFetch("/claim", { session, pid, group: g.code });
+    let res = await workerFetch("/claim", { session, pid, group: g.code, photoConsentConfirmed });
 
     /* ★ 照片在暫存區找不到時**預設擋下**,而不是預設放行。
        要在明知缺圖的情況下認領,必須先把缺哪幾張列出來讓人確認 —— 那幾張之後只能
@@ -3359,7 +3364,7 @@
         `「${name}」有照片在暫存區找不到了。\n\n缺少：${miss.join("、") || "(未知)"}\n\n` +
         `仍要認領嗎？\n（認領後這幾張會是空的，需要之後手動補上。其他資料不受影響。）`);
       if(!go){ toast("已取消認領,這筆申請仍留在待認領區。", { duration:6000 }); return; }
-      res = await workerFetch("/claim", { session, pid, group: g.code, allowMissingImages:true });
+      res = await workerFetch("/claim", { session, pid, group: g.code, allowMissingImages:true, photoConsentConfirmed });
     }
 
     if(res.ok){
@@ -3386,7 +3391,7 @@
       toast("你這一組的代號已被總管理員改過，請重新整理頁面後再試。", { warn:true, duration: 8000 });
       return;
     }
-    if(imageNeedsReview(res.error)){ toast(photoNotice, {warn:true,duration:12000}); return; }
+    if(imageReviewMessage(res.error)){ toast(imageReviewMessage(res.error), {warn:true,duration:12000}); return; }
     if(res.error === "pending_image_corrupt"){
       toast(`「${name}」的照片在暫存區壞掉了（${res.field || ""}），認領已中止，這筆申請仍完整保留。` +
             `請聯繫總管理員。`, { warn:true, duration: 10000 });
@@ -4273,7 +4278,8 @@
     const expect = {};
     applied.forEach(r => { expect[r.field] = mupdRawValue(m, r.field); });
     toast("套用中…");
-    const res = await workerFetch("/member-update-apply", { session, uid: req.uid, choices, expect, clearDataIssue });
+    const res = await workerFetch("/member-update-apply", { session, uid: req.uid, choices, expect, clearDataIssue,
+      photoConsentConfirmed: applied.some(row => row.kind === "photo") });
     const code = (view.group && view.group.code) || req.code || "?";
 
     if(res.ok){
@@ -4338,7 +4344,7 @@
     }
     if(err === "group_renamed"){ W(MUPD_GROUP_RENAMED); return; }
     if(err === "forbidden_group" || err === "forbidden_path"){ W("你沒有修改這一組的權限。"); return; }
-    if(imageNeedsReview(err)){ toast(photoNotice, {warn:true,duration:12000}); return; }
+    if(imageReviewMessage(err)){ toast(imageReviewMessage(err), {warn:true,duration:12000}); return; }
     if(err === "bad_data_file"){
       W("這一組的資料檔有格式問題（" + String(res.reason || "") + "），為了不讓整個網站停止更新，這次沒有寫入。請聯繫總管理員。", 11000);
       return;
