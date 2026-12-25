@@ -12,7 +12,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import crypto2 from "node:crypto";
-import { FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
+import { jpegFixture, privateRows, TEST_ACCOUNTS, FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs);
@@ -27,7 +27,7 @@ function makeEnv(r2){
   return {
     GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
     ALLOWED_ORIGIN:"https://ivanzhong085.github.io",
-    SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
+    ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
     RATE_LIMIT:{ get: async()=>null, put: async()=>{} },
     PENDING_IMAGES: r2 || undefined,
   };
@@ -35,8 +35,8 @@ function makeEnv(r2){
 /* 產生一張指定 byte 數的「照片」。內容不同 → 雜湊不同 → key 不同。 */
 function photoBytes(bytes, seed){
   const b = Buffer.alloc(bytes, 0);
-  b.write(String(seed), 0);
-  return "data:image/jpeg;base64," + b.toString("base64");
+  b.write(String(seed), 6);
+  return "data:image/jpeg;base64," + jpegFixture(b).toString("base64");
 }
 const MAX_ONE = 200 * 1024;                 // 與 Worker 的 PENDING_IMG_BYTES_MAX 一致
 const post = (env, p, body) => W.__worker.fetch(new Request("https://w.test" + p, {
@@ -47,13 +47,14 @@ const sevenPhotos = seed => ({
   products: [0,1,2,3,4].map(i => photoBytes(MAX_ONE, seed + "p" + i)),
 });
 const pendOf = gh => JSON.parse(gh.files().get("data/_pending.json"));
+const changePrivate = (r2,row) => r2.put("applicants/v1/" + row.pid + ".json", JSON.stringify(row));
 
 let pass = 0, fail = 0;
 const chk = (n, ok, d="") => { ok ? pass++ : fail++; console.log(`  ${ok?"✅":"❌"} ${n}${d?"  —— "+d:""}`); };
 const hr = t => console.log("\n" + "─".repeat(74) + "\n" + t + "\n" + "─".repeat(74));
 
-const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" });
-const sLeaderB = await W.makeSession("x".repeat(48), { name:"b1", role:"leader", group:"B1" });
+const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" }, "fixture");
+const sLeaderB = await W.makeSession("x".repeat(48), { name:"b1", role:"leader", group:"B1" }, "fixture");
 
 /* ══ 1・2・3 ══ 7 張最大合法照片全部保住,而且一個 byte 都沒進公開 repo。 */
 hr("① 7 張各達合法最大值的照片");
@@ -63,13 +64,13 @@ hr("① 7 張各達合法最大值的照片");
   const r = await (await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"七張照片的人", title:"t", company:"c" }, sevenPhotos("a")) })).json();
   const raw = gh.files().get("data/_pending.json");
-  const a = pendOf(gh)[0];
+  const a = privateRows(gh,r2)[0];
 
   chk("★ 7 張全部收下,沒有因為總額而消失", r.ok === true && r.photos === 7,
       `ok=${r.ok} photos=${r.photos}`);
   chk("★ _pending.json 完全不含 base64 圖片", !/data:image\//.test(raw) && raw.length < 8000,
       `檔案 ${raw.length} bytes`);
-  chk("★ R2 裡有 7 個物件", r2.keys().length === 7, r2.keys().length + " 個");
+  chk("★ R2 裡有 7 張照片與 1 筆申請", r2.keys().length === 8, r2.keys().length + " 個");
   chk("photoRefs 的 key 都在自己的前綴底下",
       [a.photoRefs.image, a.photoRefs.card].concat(a.photoRefs.products)
         .every(x => x.key.startsWith("pending/" + a.pid + "/")));
@@ -146,7 +147,7 @@ hr("⑥ 認領成功的完整流程");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"待認領的人", title:"t" }, sevenPhotos("d")) });
-  const pid = pendOf(gh)[0].pid;
+  const pid = pendOf(gh)[0].ticket;
   const headBefore = gh.head;
 
   const r = await (await post(env, "/claim", { session:sLeader, pid })).json();
@@ -165,7 +166,7 @@ hr("⑥ 認領成功的完整流程");
         .every(n => files.has("images/" + n)));
   chk("待認領區已移除該筆", pendOf(gh).length === 0);
   chk("★ R2 在 commit 成功之後才被清空", r2.keys().filter(k => k.startsWith("pending/")).length === 0);
-  chk("成員卡帶 claimedFrom", a1.members[0].claimedFrom === pid);
+  chk("成員卡不帶票號，私有申請已清除", !JSON.stringify(a1).includes(pid) && !r2.keys().some(k => k.startsWith("applicants/")));
 }
 
 /* ══ 9 ══ Git 失敗 → pending 與 R2 都保留,可安全重試。 */
@@ -175,7 +176,7 @@ hr("⑦ 認領時 Git 更新失敗");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"認領會失敗", title:"t" }, sevenPhotos("e")) });
-  const pid = pendOf(gh)[0].pid;
+  const pid = pendOf(gh)[0].ticket;
   const keysBefore = r2.keys().length;
   gh.install({ before: async (u, method) => {
     if(u.includes("/git/refs/") && method === "PATCH") throw new Error("ref 更新失敗");
@@ -196,7 +197,7 @@ hr("⑧ 兩位組長同時認領同一筆");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"搶手的人", title:"t" }, sevenPhotos("f")) });
-  const pid = pendOf(gh)[0].pid;
+  const pid = pendOf(gh)[0].ticket;
 
   let reads = 0, release; const gate = new Promise(res => release = res);
   gh.install({ before: async (u, method) => {
@@ -222,7 +223,7 @@ hr("⑨ R2 物件缺失 / 內容被竄改");
     const r2 = new FakeR2(); const env = makeEnv(r2);
     await post(env, "/intake", { secret:"s3cret",
       applicant: { name:"照片有問題", title:"t", image: photoBytes(5000, "g") } });
-    const a = pendOf(gh)[0];
+    const a = privateRows(gh,r2)[0];
     if(mode === "missing") r2.objects.delete(a.photoRefs.image.key);
     else r2.corrupt(a.photoRefs.image.key, Buffer.alloc(5000, 7));
 
@@ -241,7 +242,7 @@ hr("⑩ 明知缺圖仍要認領");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: { name:"缺圖也要認領", title:"t", image: photoBytes(5000, "h") } });
-  const a = pendOf(gh)[0];
+  const a = privateRows(gh,r2)[0];
   r2.objects.delete(a.photoRefs.image.key);
 
   const blocked = await (await post(env, "/claim", { session:sLeader, pid:a.pid })).json();
@@ -299,10 +300,9 @@ hr("⑫ 被動過手腳的 photoRefs");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"改 metadata", title:"t", image: photoBytes(4000, "z") } });
-  const list = pendOf(gh);
+  const list = privateRows(gh,r2);
   list[0].photoRefs.image.bytes = 999;
-  const f = gh.files();
-  f.set("data/_pending.json", JSON.stringify(list, null, 2) + "\n");
+  await changePrivate(r2,list[0]);
   const r = await (await post(env, "/claim", { session:sLeader, pid:list[0].pid })).json();
   chk("★ bytes 對不上 → pending_image_corrupt", r.error === "pending_image_corrupt", r.error);
 }
@@ -320,7 +320,7 @@ hr("⑬ ★ 子請求預算(7 張照片 + ref 競爭)");
     const r2 = new FakeR2(); const env = makeEnv(r2);
     await post(env, "/intake", { secret:"s3cret",
       applicant: Object.assign({ name:"預算測試", title:"t" }, sevenPhotos("q" + races)) });
-    const pid = pendOf(gh)[0].pid;
+    const pid = pendOf(gh)[0].ticket;
     let n = 0;
     gh.install({ before: async (u, m) => {
       if(u.includes("/git/refs/") && m === "PATCH" && n < races){
@@ -350,7 +350,7 @@ hr("⑭ ★ 重試期間分組檔被別人改過(不得覆蓋競爭者)");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"認領對象", title:"t" }, sevenPhotos("r")) });
-  const pid = pendOf(gh)[0].pid;
+  const pid = pendOf(gh)[0].ticket;
 
   let raced = false;
   gh.install({ before: async (u, m) => {
@@ -377,7 +377,7 @@ hr("⑮ ★ 重試期間同一筆申請被改過(不得混用快照)");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"舊姓名", title:"t" }, sevenPhotos("s")) });
-  const pid = pendOf(gh)[0].pid;
+  const pid = pendOf(gh)[0].ticket;
   const oldKeys = r2.keys().slice();
 
   let raced = false;
@@ -399,7 +399,7 @@ hr("⑮ ★ 重試期間同一筆申請被改過(不得混用快照)");
   chk("★ 明確回 pending_changed 或整批中止", r.ok !== true, r.error);
   chk("★ R2 照片沒有被刪掉(申請還在)", r2.keys().length === oldKeys.length,
       `${r2.keys().length}/${oldKeys.length}`);
-  chk("待認領區保留該筆", pendOf(gh).some(a => a.pid === pid));
+  chk("待認領區保留該筆", pendOf(gh).some(a => a.ticket === pid));
 }
 
 /* ══ 16 ══ 同一路徑但不同內容 → blob 快取必須 miss。 */
@@ -408,7 +408,7 @@ hr("⑯ blob 快取以內容而非路徑為 key");
   const grpOf = (l, m=[]) => JSON.stringify({ leader:l, room:"", members:m, recruiting:[] }, null, 2) + "\n";
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const enc = s => Buffer.from(s).toString("base64");
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const h = c => crypto2.createHash("sha256").update(c).digest("hex");
   const first = gh.files().get("data/a1.json");
   await post(makeEnv(new FakeR2()), "/publish", { session:sOwner,
@@ -431,8 +431,8 @@ hr("⑱ ★ R2 讀取故障(不是缺圖)");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"讀取會失敗", title:"t", image: photoBytes(5000, "err") } });
-  const pid = pendOf(gh)[0].pid;
-  r2.fail = { op:"get" };                        // 持續丟錯(服務故障,不是物件不存在)
+  const pid = pendOf(gh)[0].ticket;
+  r2.fail = { op:"get", key:privateRows(gh,r2)[0].photoRefs.image.key };                        // 持續丟錯(服務故障,不是物件不存在)
 
   const first = await (await post(env, "/claim", { session:sLeader, pid })).json();
   chk("★ 回 pending_image_store_failed 而不是 missing",
@@ -440,7 +440,7 @@ hr("⑱ ★ R2 讀取故障(不是缺圖)");
   const forced = await (await post(env, "/claim", { session:sLeader, pid, allowMissingImages:true })).json();
   chk("★ allowMissingImages 也不能覆寫服務故障",
       forced.error === "pending_image_store_failed", forced.error);
-  chk("★ R2 物件沒有被刪掉", r2.objects.size === 1, r2.objects.size + " 個");
+  chk("★ R2 物件沒有被刪掉", r2.objects.size === 2, r2.objects.size + " 個");
   chk("待認領區保留該筆", pendOf(gh).length === 1);
 }
 
@@ -475,12 +475,12 @@ hr("⑳ ★ /pending-photo 的授權與內容");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sViewer = await W.makeSession("x".repeat(48), { name:"v", role:"viewer", group:"" });
+  const sViewer = await W.makeSession("x".repeat(48), { name:"v", role:"viewer", group:"" }, "fixture");
   const raw = Buffer.alloc(3000, 7); raw.write("prev", 0);
   const dataUrl = "data:image/jpeg;base64," + raw.toString("base64");
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"要預覽的人", title:"t", image: dataUrl, card: photoBytes(2000, "cardy") } });
-  const a = pendOf(gh)[0];
+  const a = privateRows(gh,r2)[0];
 
   const noSess = await post(env, "/pending-photo", { pid:a.pid, field:"image" });
   chk("★ 沒有 session → 401", noSess.status === 401, "HTTP " + noSess.status);
@@ -508,7 +508,7 @@ hr("⑳ ★ /pending-photo 的授權與內容");
       gone.status === 409, "HTTP " + gone.status);
 
   /* 呼叫端送 key 想繞過查表 —— 伺服器根本不看這個欄位 */
-  const otherKey = [...r2.objects.keys()].find(k => !k.startsWith("pending/" + a.pid + "/"));
+  const otherKey = [...r2.objects.keys()].find(k => k.startsWith("pending/") && !k.startsWith("pending/" + a.pid + "/"));
   const forged = await post(env, "/pending-photo",
     { session:sLeader, pid:a.pid, field:"image", key:"pending/p_other/image-x.jpg" });
   const forgedBody = Buffer.from(await forged.arrayBuffer());
@@ -528,11 +528,10 @@ hr("㉑ ★ 被竄改的 photoRefs.key");
     applicant:{ name:"甲", title:"t", image: photoBytes(1500, "one") } });
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"乙", title:"t", image: photoBytes(1500, "two") } });
-  const list = pendOf(gh);
+  const list = privateRows(gh,r2);
   // 把甲的 key 改成乙的
   list[0].photoRefs.image.key = list[1].photoRefs.image.key;
-  const files = gh.files();
-  files.set("data/_pending.json", JSON.stringify(list, null, 2) + "\n");
+  await changePrivate(r2,list[0]);
 
   const res = await post(env, "/pending-photo", { session:sLeader, pid:list[0].pid, field:"image" });
   chk("★ 跨申請的 key → 403,不是照著讀出來", res.status === 403, "HTTP " + res.status);
@@ -544,7 +543,7 @@ hr("㉒ ★ /pending-audit 盤點孤兒");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
 
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"有引用的人", title:"t", image: photoBytes(1000, "ref") } });
@@ -571,7 +570,7 @@ hr("㉒ ★ /pending-audit 盤點孤兒");
   chk("★ 回的是**最舊**的孤兒(不是最新的、也不是最後掃到的)",
       r.oldestOrphanDays === 45, String(r.oldestOrphanDays));
   chk("★ 反向:被引用卻不存在的物件數 = 0", r.missingRefs === 0, String(r.missingRefs));
-  chk("★ 盤點不刪任何東西", r2.objects.size === 3, r2.objects.size + " 個");
+  chk("★ 盤點不刪任何東西", r2.objects.size === 4, r2.objects.size + " 個");
   chk("沒有列舉被截斷", r.truncated === false, String(r.truncated));
 
   /* 順序反過來再驗一次:最舊的排在**前面**時也要回同一個答案。
@@ -593,10 +592,10 @@ hr("㉓ ★ 引用存在但物件已消失");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"照片被清掉的人", title:"t", image: photoBytes(1000, "gone") } });
-  const key = pendOf(gh)[0].photoRefs.image.key;
+  const key = privateRows(gh,r2)[0].photoRefs.image.key;
   r2.objects.delete(key);                      // 模擬 lifecycle 規則清掉
 
   const r = await (await post(env, "/pending-audit", { session:sOwner })).json();
@@ -611,7 +610,7 @@ hr("㉔ ★ 列舉被截斷時不下結論");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"七張", title:"t" }, sevenPhotos("trunc")) });
   r2.pageSize = 2;                              // 7 個物件 → 一定會分頁
@@ -634,7 +633,7 @@ hr("㉕ ★ 沒綁 R2 時的兩支端點");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const env = makeEnv(undefined);                // 沒有 PENDING_IMAGES binding
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const p = await (await post(env, "/pending-photo", { session:sLeader, pid:"p_x", field:"image" })).json();
   chk("★ /pending-photo → pending_image_store_unavailable",
       p.error === "pending_image_store_unavailable", p.error);
@@ -648,7 +647,7 @@ hr("㉖ ★ /migrate-pending 已移除");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const r = await post(env, "/migrate-pending", { session:sOwner });
   const b = await r.json();
   chk("★ 端點不存在", r.status === 404 && b.error === "not_found", `HTTP ${r.status} ${b.error}`);
@@ -677,7 +676,7 @@ hr("㉗ /ping 的能力旗標");
 hr("㉘ ★ /health 回報 R2 綁定狀態");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const unbound = await (await post(makeEnv(undefined), "/health", { session:sOwner })).json();
   chk("★ 沒綁 → pendingImages:'unbound'", unbound.pendingImages === "unbound", String(unbound.pendingImages));
   const bound = await (await post(makeEnv(new FakeR2()), "/health", { session:sOwner })).json();
@@ -689,7 +688,7 @@ hr("㉙ ★ 從 publish 端點塞回 data URL");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const env = makeEnv(new FakeR2());
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const before = gh.files().get("data/_pending.json");
   const evil = [{ pid:"p_evil", at:"2026-01-01T00:00:00.000Z", name:"塞回去",
     title:"", company:"", services:[], targets:[], have:[], want:[], tagline:[],
@@ -699,8 +698,8 @@ hr("㉙ ★ 從 publish 端點塞回 data URL");
   const r = await (await post(env, "/publish", { session:sOwner,
     files:[{ path:"data/_pending.json", contentB64: Buffer.from(JSON.stringify(evil, null, 2) + "\n").toString("base64") }],
     baseHashes:{ "data/_pending.json": crypto.createHash("sha256").update(before).digest("hex") } })).json();
-  chk("★ 被 photo_ref_with_inline_image 擋下",
-      r.error === "bad_data_file" && r.reason === "photo_ref_with_inline_image", `${r.error}/${r.reason}`);
+  chk("★ 一般發布不能寫入待審資料",
+      r.error === "private_pending_only", `${r.error}/${r.reason}`);
   chk("★ 公開檔案裡沒有出現 base64", !/data:image\//.test(gh.files().get("data/_pending.json")));
 }
 
@@ -711,8 +710,8 @@ hr("㉚ /drop-pending 的清理");
   const r2 = new FakeR2(); const env = makeEnv(r2);
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"要被刪掉的", title:"t" }, sevenPhotos("d2")) });
-  const pid = pendOf(gh)[0].pid;
-  chk("前置:R2 有 7 個物件", r2.keys().length === 7);
+  const pid = pendOf(gh)[0].ticket;
+  chk("前置:R2 有 7 張照片及 1 筆申請", r2.keys().length === 8);
   const r = await (await post(env, "/drop-pending", { session:sLeader, pid })).json();
   chk("刪除成功", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("★ 待認領區已移除", pendOf(gh).length === 0);
@@ -721,12 +720,12 @@ hr("㉚ /drop-pending 的清理");
   // Git 失敗時不可以先刪 R2
   await post(env, "/intake", { secret:"s3cret",
     applicant: Object.assign({ name:"刪除會失敗", title:"t" }, sevenPhotos("d3")) });
-  const pid2 = pendOf(gh)[0].pid;
+  const pid2 = pendOf(gh)[0].ticket;
   gh.install({ before: async (u, m) => {
     if(u.includes("/git/refs/") && m === "PATCH") throw new Error("ref 失敗");
   }});
   const bad = await (await post(env, "/drop-pending", { session:sLeader, pid:pid2 })).json();
-  chk("★ Git 失敗時申請與照片都保留", bad.ok !== true && pendOf(gh).length === 1 && r2.keys().length === 7,
+  chk("★ Git 失敗時申請與照片都保留", bad.ok !== true && pendOf(gh).length === 1 && r2.keys().length === 8,
       `pending=${pendOf(gh).length} r2=${r2.keys().length}`);
 }
 
@@ -762,11 +761,11 @@ hr("㉛ ★ 超過 1MB 的待認領區(原始 bug 的原形)");
 
   const gh = new FakeGitHub(files); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
 
   /* ① /read:編輯頁靠它拿到待認領區。回空字串就等於整個後台看不到這一筆。 */
   const rd = await (await post(env, "/read",
-    { session:sOwner, paths:["data/_pending.json"] })).json();
+    { session:sOwner, privatePending:true, paths:["data/_pending.json"] })).json();
   const got = rd.ok && rd.files["data/_pending.json"];
   chk("★ /read 讀得到內容(沒有被 contents API 的 1MB 上限吃掉)",
       !!got && got.exists === true && got.text.length > 1024 * 1024,
@@ -775,8 +774,7 @@ hr("㉛ ★ 超過 1MB 的待認領區(原始 bug 的原形)");
       try{ const l = JSON.parse(got.text); return l.length === 1 && l[0].pid === "p_big1mb"; }
       catch(e){ return false; }
     })());
-  chk("有給版本基準(雜湊與 blob sha),發布才不會永遠 stale_base",
-      !!got.hash && !!got.blobSha);
+  chk("待審資料不提供一般發布基準", !got.hash && !got.blobSha);
 
   /* ② /claim:照片要一張不少地落進 images/,而且待認領區要清空。 */
   const cl = await (await post(env, "/claim", { session:sLeader, pid:"p_big1mb" })).json();
@@ -814,9 +812,9 @@ for(const evil of ["constructor", "toString", "valueOf", "hasOwnProperty", "__pr
     applicant:{ name:"被竄改 mime 的人", title:"t", image: photoBytes(1200, "mime-" + evil) } });
 
   // 直接把檔案改掉,模擬「_pending.json 被動過手腳」
-  const list = pendOf(gh);
+  const list = privateRows(gh,r2);
   list[0].photoRefs.image.mime = evil;
-  gh.files().set("data/_pending.json", JSON.stringify(list, null, 2) + "\n");
+  await changePrivate(r2,list[0]);
   const pid = list[0].pid;
 
   // ① 預覽:不可以用這個字串當 Content-Type
@@ -838,10 +836,10 @@ for(const evil of ["constructor", "toString", "valueOf", "hasOwnProperty", "__pr
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"發布時竄改", title:"t", image: photoBytes(1200, "pub-mime") } });
-  const list = pendOf(gh);
+  const list = privateRows(gh,r2);
   list[0].photoRefs.image.mime = "constructor";
   const before = gh.files().get("data/_pending.json");
   const body = JSON.stringify(list, null, 2) + "\n";

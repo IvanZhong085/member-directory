@@ -43,6 +43,11 @@ jobs:
       - name: 語法檢查
         run: |
           node --check admin.js
+          node --check app.js
+          node --check visitor.js
+          node --check privacy.js
+          node --check analytics.js
+          node --check csv-schema.js
           node --check admin-logic.js
           node --check popup-ad.js
           node --check data-fresh.js
@@ -53,6 +58,9 @@ jobs:
 
       - name: 併發回歸測試
         run: node tests/concurrency.test.mjs
+
+      - name: 個資保護與登入權限測試
+        run: node tests/privacy.test.mjs
 
       - name: 待認領照片（私有 R2）測試
         run: node tests/pending-r2.test.mjs

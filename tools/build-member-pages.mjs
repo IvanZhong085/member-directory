@@ -148,13 +148,14 @@ footer{border-top:1px solid var(--border);color:var(--muted);font-size:13px;text
 
 /* 流量分析:site-config.js 填了 GA4_ID 才輸出這一行;留空時頁面維持零外部程式。
    ID 寫在 data-ga4 上(夥伴頁不載入 site-config.js),只允許 G- 開頭的安全字元(setSeoConfig 驗證)。 */
-const gaTag = (icon, memberId) => GA4_ID ? `<script src="${icon.replace(/favicon\.svg$/, "analytics.js")}?v=2" data-ga4="${GA4_ID}"${memberId ? ` data-member="${esc(memberId)}"` : ""} defer></script>\n` : "";
+const gaTag = (icon, memberId) => GA4_ID ? `<script src="${icon.replace(/favicon\.svg$/, "analytics.js")}?v=3" data-ga4="${GA4_ID}"${memberId ? ` data-member="${esc(memberId)}"` : ""} defer></script>\n` : "";
 
 function head({ title, desc, url, image, imageAlt, ogType, icon, memberId, styles = "", extra = "" }){
   return `<!doctype html>
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="UTF-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(desc)}">
@@ -177,7 +178,7 @@ ${gaTag(icon, memberId)}${extra}</head>`;
 
 /* up = 回到網站根目錄的相對路徑("../" 或 "../../"),m = 回到 m/ 的相對路徑 */
 const topBar = up => `<header class="top"><a href="${up}index.html">${esc(brand)}<small>${esc(SITE.BRAND_SUB)}</small></a></header>`;
-const foot = (up, m, current) => `<footer>${esc(brand)}${ALIASES[2] ? `（${esc(ALIASES[2])}）` : ""} · ${esc(region)}<br>${guideLinks(m, current)}<br>會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a>${FB_URL ? ` · <a href="${esc(FB_URL)}" target="_blank" rel="noopener noreferrer">Facebook 粉專</a>` : ""}</footer>`;
+const foot = (up, m, current) => `<footer>${esc(brand)}${ALIASES[2] ? `（${esc(ALIASES[2])}）` : ""} · ${esc(region)}<br>${guideLinks(m, current)}<br>會員名錄 · <a href="${up}index.html">回名錄首頁</a> · <a href="${m}">全部夥伴</a> · <a href="${up}visitor.html">來賓參訪報名</a> · <a href="${up}privacy.html">隱私說明</a>${FB_URL ? ` · <a href="${esc(FB_URL)}" target="_blank" rel="noopener noreferrer">Facebook 粉專</a>` : ""}</footer>`;
 
 function section(label, items){
   if(!items.length) return "";
@@ -531,10 +532,10 @@ export function build(GROUPS, { hasThumb = defaultHasThumb, seo = SITE } = {}){
   for(const g of GROUPS){
     const members = [];
     for(const m of g.members || []){
-      if(!m.id){ console.warn("略過沒有 id 的成員:", m.name); continue; }
+      if(!m.id){ console.warn("略過沒有 id 的成員"); continue; }
       const id = String(m.id).toLowerCase();
       if(!ID_RE.test(String(m.id)) || ids.has(id)){
-        throw new Error(`成員 id 重複、使用保留名稱或含不合法字元，拒絕產生分享頁:${JSON.stringify(m.id)}(${m.name})`);
+        throw new Error(`成員 id 重複、使用保留名稱或含不合法字元，拒絕產生分享頁`);
       }
       ids.add(id);
       members.push(m);

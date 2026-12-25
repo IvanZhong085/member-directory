@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { FakeGitHub, loadWorker } from "./github-model.mjs";
+import { TEST_ACCOUNTS, FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs);
@@ -17,7 +17,7 @@ const sha256 = s => crypto.createHash("sha256").update(s).digest("hex");
 const ENV = {
   GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
   ALLOWED_ORIGIN:"https://ivanzhong085.github.io",
-  SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
+  ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
   RATE_LIMIT:{ get: async()=>null, put: async()=>{} },
 };
 const grp = (leader, members=[]) => JSON.stringify({ leader, room:"", members, recruiting:[] }, null, 2) + "\n";
@@ -36,9 +36,9 @@ const hr = t => console.log("\n" + "─".repeat(74) + "\n" + t + "\n" + "─".re
 const post = (p, body) => W.__worker.fetch(new Request("https://w.test" + p, {
   method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) }), ENV);
 
-const sLeaderA = await W.makeSession(ENV.SESSION_SECRET, { name:"a1", role:"leader", group:"A1" });
-const sLeaderB = await W.makeSession(ENV.SESSION_SECRET, { name:"b1", role:"leader", group:"B1" });
-const sOwner   = await W.makeSession(ENV.SESSION_SECRET, { name:"owner", role:"owner", group:"" });
+const sLeaderA = await W.makeSession(ENV.SESSION_SECRET, { name:"a1", role:"leader", group:"A1" }, "fixture");
+const sLeaderB = await W.makeSession(ENV.SESSION_SECRET, { name:"b1", role:"leader", group:"B1" }, "fixture");
+const sOwner   = await W.makeSession(ENV.SESSION_SECRET, { name:"owner", role:"owner", group:"" }, "fixture");
 
 /* ══ 1 ══ 兩位組長真正同時認領同一位新夥伴。
    修復前:兩邊都通過版本檢查,各自寫成功自己那組的成員卡 → 同一人變成兩組成員,
@@ -61,7 +61,7 @@ hr("① 兩位組長【真正同時】認領同一位新夥伴");
   chk("沒有重複成員卡", !(a1.members.length && b1.members.length),
       `a1=${a1.members.length} b1=${b1.members.length}`);
   chk("失敗方收到 already_claimed", (rA.ok ? rB : rA).error === "already_claimed");
-  chk("成員卡帶 claimedFrom", (a1.members[0] || b1.members[0]).claimedFrom === "p_x1");
+  chk("新建的成員卡不帶申請識別碼", !("claimedFrom" in (a1.members[0] || b1.members[0])));
   chk("待認領區已清空", JSON.parse(gh.files().get("data/_pending.json")).length === 0);
 }
 
@@ -267,6 +267,26 @@ hr("⑫ 子請求預算:14 個資料檔的發布");
   const r = await (await post("/publish", { session:sOwner, files:payload, baseHashes:{}, baseBlobShas })).json();
   chk("發布成功", r.ok === true, JSON.stringify(r).slice(0, 50));
   chk("★ 子請求數在 50 以內", gh.subrequests <= 50, `實際用了 ${gh.subrequests} 個`);
+}
+
+hr("⑬ 同時申請和認領，另一筆仍在私有儲存");
+{
+  const files = base();
+  files["data/_pending.json"] = "[]\n";
+  const gh = new FakeGitHub(files); gh.install();
+  ENV.PENDING_IMAGES = new FakeR2();
+  const submit = name => post("/intake", {secret:ENV.INTAKE_SECRET,applicant:{name}}).then(r => r.json());
+  const first = await submit("即將核准");
+  const [claim,second] = await Promise.all([
+    post("/claim", {session:sLeaderA, pid:first.pid}).then(r => r.json()),
+    submit("仍在私有待審區"),
+  ]);
+  const pending = JSON.parse(gh.files().get("data/_pending.json"));
+  chk("兩個操作都成功，核准的票號只用一次",claim.ok && second.ok && pending.length === 1 && pending[0].ticket === second.pid);
+  chk("公開內容沒有另一位申請者的資料",!JSON.stringify([...gh.files()]).includes("仍在私有待審區"));
+  const read = await (await post("/read",{session:sLeaderA,privatePending:true,paths:["data/_pending.json"]})).json();
+  const privateRows = JSON.parse(read.files["data/_pending.json"].text);
+  chk("只保留另一筆私人申請",privateRows.length === 1 && privateRows[0].name === "仍在私有待審區");
 }
 
 console.log(`\n${fail===0 ? "✅ 全數通過" : "❌ 有失敗"}:${pass} 通過 / ${fail} 失敗\n`);

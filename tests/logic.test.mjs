@@ -804,8 +804,8 @@ hr("⑳ 審核區:套用／重新整理之後不能復原到寫入之前;處理�
   };
   const constSrc = (s, name) => (new RegExp("^[ \\t]*const " + name + " = [^\\n]*;$", "m").exec(s) || [""])[0];
   const FNS = ["updateHistoryButtons", "resetHistory", "undo", "findMemberById", "mupdRawValue",
-               "mupdForget", "mupdApply", "mupdReloadData", "mupdReloadAll", "mupdDrop", "mupdBatchDrop"];
-  const CONSTS = ["snapshot", "restore", "mupdCode", "mupdKey", "mupdCardBusy", "mupdLabel"];
+               "imageNeedsReview", "mupdForget", "mupdApply", "mupdReloadData", "mupdReloadAll", "mupdDrop", "mupdBatchDrop"];
+  const CONSTS = ["publicNotice", "photoNotice", "snapshot", "restore", "mupdCode", "mupdKey", "mupdCardBusy", "mupdLabel"];
   const missing = FNS.filter(n => !fnSrc(asrc, n)).concat(CONSTS.filter(n => !constSrc(asrc, n)));
   chk("admin.js 切得出要測的函式", !missing.length, missing.length ? "缺 " + missing.join("、") : "");
 
@@ -1360,7 +1360,7 @@ hr("㉓ 載入舊草稿(tryLoadDraft):只寫上真的改過的地方,合併不�
     const log = [];
     const c = {
       AdminLogic: L, localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
-      draftKey: () => "k", isViewer: () => false, isLeader: () => false, tabIsSecondary: false,
+      draftKey: () => "k", draftStore: () => c.localStorage, keepDraft:false, isViewer: () => false, isLeader: () => false, tabIsSecondary: false,
       DATA: o.live.index.map(e => Object.assign({ code:e.code, name:e.name, id:e.id }, JSON.parse(JSON.stringify(o.live.groups[e.code])))),
       PENDING: JSON.parse(JSON.stringify(o.live.pending)),
       baseHashes: hashOf("h", liveFiles), loadedBody: Object.assign({}, liveFiles), baseBlobShas: {},

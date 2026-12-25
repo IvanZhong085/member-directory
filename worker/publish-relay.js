@@ -80,19 +80,16 @@ const MAX_READ_BYTES = 8 * 1024 * 1024;
 /* session 的角色。有兩個地方要判 viewer(這裡與 handlePublish 的總開關),
    各自寫一次字串比對遲早會漂移 —— 一邊改了另一邊沒跟上就是靜默破洞,
    所以只留這一個來源。 */
-function sessionRole(sess){ return (sess && sess.r) || "owner"; }
+function sessionRole(sess){ return (sess && sess.r) || ""; }
 function isViewerSession(sess){ return sessionRole(sess) === "viewer"; }
 
 function canWriteDataFile(sess, path){
   if(!DATA_PATH_RE.test(path)) return false;
   const role = sessionRole(sess);
-  if(role === "viewer") return false;                        // 唯讀:連自己的組都沒有
-  if(role !== "leader") return true;                         // owner
+  if(role === "owner") return true;
+  if(role !== "leader") return false;
   const group = String(sess.g || "").trim().toLowerCase();
   if(!group) return false;
-  // 待認領區:組長認領新人時要把那筆從清單裡移掉,所以必須能寫。
-  // 這是刻意放寬的——組長之間看得到、也動得到彼此還沒認領的申請。
-  if(path === PENDING_PATH) return true;
   return path === "data/" + group + ".json";
 }
 
@@ -116,7 +113,12 @@ function corsHeaders(env){
 function json(env, data, status){
   return new Response(JSON.stringify(data), {
     status: status || 200,
-    headers: Object.assign({ "Content-Type": "application/json" }, corsHeaders(env)),
+    headers: Object.assign({
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    }, corsHeaders(env)),
   });
 }
 
@@ -137,28 +139,36 @@ async function hmacKey(secret){
 }
 /* session 帶上登入者帳號(u)、角色(r)與分組(g):發布時要記進 commit 訊息,
    編輯頁也靠它決定顯示哪些功能。payload 有簽章保護,竄改會讓驗證失敗。 */
-async function makeSession(secret, acc){
+// 密碼僅在伺服器上參與簽章，不寫入瀏覽器可解碼的資料。改密碼後原簽章即失效。
+function sessionInput(payloadB64, password){
+  return new TextEncoder().encode(JSON.stringify(["directory-session-v2", payloadB64, password]));
+}
+async function makeSession(secret, acc, password){
+  if(!secret || !password || !acc || !acc.name || !acc.role) throw new Error("session_unavailable");
   const payload = JSON.stringify({
     exp: Date.now() + SESSION_TTL_SECONDS*1000,
-    u: (acc && acc.name) || "", r: (acc && acc.role) || "owner", g: (acc && acc.group) || "",
+    u: acc.name, r: acc.role, g: acc.group || "",
   });
   const payloadB64 = b64urlEncode(new TextEncoder().encode(payload));
   const key = await hmacKey(secret);
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payloadB64));
+  const sig = await crypto.subtle.sign("HMAC", key, sessionInput(payloadB64, password));
   return payloadB64 + "." + b64urlEncode(new Uint8Array(sig));
 }
 /* 通過回傳 payload 物件({exp,u,r,g}),失敗回傳 null——呼叫端一律用真假值判斷 */
-async function verifySession(token, secret){
-  if(!token || typeof token !== "string" || token.indexOf(".") === -1) return null;
+async function verifySession(token, env){
+  if(!env.SESSION_SECRET || typeof token !== "string" || token.length > 2048) return null;
   const parts = token.split(".");
   if(parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
   try{
-    const key = await hmacKey(secret);
-    const ok = await crypto.subtle.verify("HMAC", key, b64urlDecode(sigB64), new TextEncoder().encode(payloadB64));
-    if(!ok) return null;
     const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(payloadB64)));
-    if(typeof payload.exp !== "number" || Date.now() >= payload.exp) return null;
+    if(!payload || !Number.isSafeInteger(payload.exp) || Date.now() >= payload.exp) return null;
+    const users = loadUsers(env);
+    const acc = users && users.get(payload.u);
+    if(!acc || acc.role !== payload.r || acc.group !== payload.g) return null;
+    const key = await hmacKey(env.SESSION_SECRET);
+    const ok = await crypto.subtle.verify("HMAC", key, b64urlDecode(sigB64), sessionInput(payloadB64, acc.password));
+    if(!ok) return null;
     return payload;
   }catch(e){ return null; }
 }
@@ -400,6 +410,8 @@ async function handlePing(request, env){
               沒有這個欄位或值不同,代表 Worker 還沒更新到支援 R2 的版本 —— 部署時
               一定要先確認這一項,否則 Apps Script 送來的申請會被 503 擋下。 */
            pendingImages: env.PENDING_IMAGES ? PENDING_IMAGE_CAPABILITY : false,
+           privatePending: !!env.PENDING_IMAGES,
+           accountSession: true,
            /* 夥伴資料更新(/member-update*)。待審核存在同一個 R2 bucket 的 updates/ 底下,
               所以同樣跟著 binding 走、不寫死 true:沒綁 R2 時這幾支一律 503,回報 true
               只會讓後台與 Apps Script 打一輪注定失敗的請求。 */
@@ -425,6 +437,7 @@ async function handlePing(request, env){
 }
 
 async function handleLogin(request, env){
+  if(!env.SESSION_SECRET) return json(env, { ok:false, error:"session_unavailable" }, 503);
   const startedAt = Date.now();
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   let rl;
@@ -461,7 +474,7 @@ async function handleLogin(request, env){
   /* 清掉失敗記錄只是善後,失敗了不該連累一次「密碼正確」的登入 ——
      那筆記錄本來就有 TTL,自己會過期。這裡吞掉例外是刻意的。 */
   try{ await clearFail(env, ip); }catch(e){ /* best-effort */ }
-  const session = await makeSession(env.SESSION_SECRET, acc);
+  const session = await makeSession(env.SESSION_SECRET, acc, users.get(acc.name).password);
   return json(env, { ok:true, session, user: acc.name, role: acc.role, group: acc.group,
     expiresInSeconds: SESSION_TTL_SECONDS });
 }
@@ -479,7 +492,7 @@ async function ghHeaders(env){
    而這個答案透露的是伺服器的設定狀態,沒必要給不需要的人。 */
 async function handleHealth(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(isViewerSession(sess)) return json(env, { ok:false, error:"read_only" }, 403);
   /* ★ 待認領照片的儲存空間也要一起回報。
@@ -729,7 +742,54 @@ function isPlausibleB64(s, max){
    Action 失敗，data.js 從此停在舊版——全分會的前台一起凍結。所以壞資料要擋在這裡，
    不能等到產線才發現。同時 id 會被拿去組檔名（m/<id>.html），一定要擋掉路徑穿越。 */
 const MEMBER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const MEMBER_ARRAY_FIELDS = ["services", "targets", "have", "want", "tagline", "products"];
+// 公開欄位與型別。單檔 Worker 和離線產生器共用相同規則，測試會比對兩者。
+const PUBLIC_TEXT = ["number","name","title","image","card","company","companyPosition","business_items","website","id","updatedAt"];
+const PUBLIC_LIST = ["services","targets","have","want","tagline","products"];
+function publicMember(member){
+  const result = {};
+  for(const [k,v] of Object.entries(member || {})){
+    if(PUBLIC_TEXT.includes(k) && typeof v === "string") result[k] = v;
+    if(PUBLIC_LIST.includes(k) && Array.isArray(v)) result[k] = v.filter(x => typeof x === "string");
+    if(k === "dataIssue" && typeof v === "boolean") result[k] = v;
+  }
+  return result;
+}
+function publicGroup(group){
+  const result = {};
+  for(const [k,v] of Object.entries(group || {})){
+    if(["code","name","leader","room","id"].includes(k) && typeof v === "string") result[k] = v;
+    if(k === "recruiting" && Array.isArray(v)) result[k] = v.filter(x => typeof x === "string");
+    if(k === "members" && Array.isArray(v)) result[k] = v.map(publicMember);
+  }
+  return result;
+}
+
+const MEMBER_ARRAY_FIELDS = PUBLIC_LIST;
+function checkPublishFields(m){
+  for(const name of [m.image,m.card,...(Array.isArray(m.products) ? m.products : [])]){
+    if(name && (typeof name !== "string" || !FILE_PATH_RE.test("images/" + name))) return "invalid_photo_reference";
+  }
+  for(const [k,v] of Object.entries(m)){
+    if(PUBLIC_TEXT.includes(k)){
+      if(typeof v !== "string") return "bad_member_field:" + k;
+      if(k === "website" && v && !normalizeWebsite(v).url) return "bad_member_field:website";
+    }else if(PUBLIC_LIST.includes(k)){
+      if(!Array.isArray(v) || v.some(x => typeof x !== "string")) return "bad_member_field:" + k;
+    }else if(k === "dataIssue"){
+      if(typeof v !== "boolean") return "bad_member_field:dataIssue";
+    }else if(k === "claimedFrom" || k === "lastUpdateFrom"){
+      // 僅相容既有來源識別碼，前台不需要這些欄位。
+      if(typeof v !== "string" || !(k === "claimedFrom" ? MEMBER_ID_RE : UPDATE_UID_RE).test(v)) return "bad_source_id";
+    }else if(k === "photoNotes"){
+      if(!Array.isArray(v) || v.length > PENDING_IMG_COUNT_MAX || v.some(w =>
+        !w || Object.keys(w).some(key => key !== "field" && key !== "reason") ||
+        typeof w.field !== "string" || typeof w.reason !== "string" ||
+        !/^(image|card|products?|product\[\d\]|\(total\))$/.test(w.field) || !/^[a-z_]{1,40}$/.test(w.reason)
+      )) return "bad_photo_notes";
+    }else return "unexpected_member_field";
+  }
+  return null;
+}
 /* 待認領區的筆數上限。★ 這個數字與 MAX_PENDING_ENTRY_BYTES、MAX_DATA_BYTES 是連動的:
    30 × 96 KiB = 2.88 MiB < 3 MiB,所以「30 筆最大合法申請」是**保證**。
    要調大就得同時調小單筆上限,或調大 MAX_DATA_BYTES —— 三個數字任何一個單獨改動,
@@ -768,6 +828,7 @@ function checkDataFileBody(path, text){
       if(!e || typeof e !== "object" || Array.isArray(e)) return "index_entry_not_object";
       if(!GROUPCODE_RE.test(typeof e.code === "string" ? e.code : "")) return "bad_group_code";
       if(typeof e.name !== "string" || typeof e.id !== "string") return "bad_index_field";
+      if(Object.keys(e).some(k => !["code","name","id"].includes(k))) return "unexpected_index_field";
       const key = e.code.toLowerCase();          // 檔名是小寫,A1 與 a1 是同一個檔
       if(seen.has(key)) return "dup_group_code:" + e.code;
       seen.add(key);
@@ -778,14 +839,16 @@ function checkDataFileBody(path, text){
   for(const k of ["members", "recruiting"]){
     if(k in doc && !Array.isArray(doc[k])) return "bad_" + k;
   }
+  if(Object.keys(doc).some(k => !["leader","room","members","recruiting"].includes(k))) return "unexpected_group_field";
+  if(["leader","room"].some(k => k in doc && typeof doc[k] !== "string")) return "bad_group_field";
+  if((doc.recruiting || []).some(x => typeof x !== "string")) return "bad_recruiting";
   for(const m of (Array.isArray(doc.members) ? doc.members : [])){
     if(!m || typeof m !== "object" || Array.isArray(m)) return "member_not_object";
     // id 之後會變成 m/<id>.html 的檔名——"../index" 這種值會蓋掉 repo 裡的其他檔案
     if(!MEMBER_ID_RE.test(typeof m.id === "string" ? m.id : "")) return "bad_member_id";
     // 這幾個欄位前台與產線都直接 .join()/.map():型別一錯就整頁(整條產線)拋錯
-    for(const k of MEMBER_ARRAY_FIELDS){
-      if(k in m && m[k] != null && !Array.isArray(m[k])) return "bad_member_field:" + k;
-    }
+    const why = checkPublishFields(m);
+    if(why) return why;
   }
   return null;
 }
@@ -844,21 +907,12 @@ function checkPhotoRefs(a){
    刻意做成獨立的一條路,而不是給它一組後台帳號:
 
    - 認證用的是 INTAKE_SECRET(與 ADMIN_USERS、SESSION_SECRET 都不同的一把)
-   - 它**只能寫 data/_pending.json**,寫不到任何分組資料,也拿不到 session
-   - 沒設 INTAKE_SECRET 就整個關閉,不會有預設開放的狀態
-   照片以 data: URL 存在申請裡,組長認領時才會變成 images/ 實體檔——
-   沒被認領的人不會在 repo 留下任何圖檔。 */
+   - 只能新增私有申請與隨機待審編號，不能修改公開組別或取得後台登入。
+   - 未設定 INTAKE_SECRET 時拒絕收件；無法連到私有儲存也不會退回公開寫入。 */
 const INTAKE_TEXT_MAX = 400;          // 單一文字欄位
 const INTAKE_LIST_MAX = 12;           // 陣列欄位的項目數
-/* ══ 待認領照片改存私有 R2,不再進公開 repo ══════════════════════════════════
-   為什麼:照片以 data URL 存在 data/_pending.json 裡,而那個檔案在**公開 repo**。
-   一位還沒被任何人認領的申請人,他的名片(上面通常有手機、Email、地址)因此對全世界
-   可讀,而且進了 git 歷史 —— 事後刪檔也移不掉。
-   照片改放 Cloudflare R2 的私有 bucket,_pending.json 只留文字與「不可公開讀取的
-   物件引用」(photoRefs)。認領成功的那一刻才把 web 版照片寫進 repo。
-
-   附帶解掉一個容量問題:照片一旦不在 JSON 裡,「同時能有幾筆待認領」就與照片大小
-   完全脫鉤,也不必再為了塞得下而截斷商品照。 */
+/* 申請文字（含圖片引用）與圖片分開保存在私有 R2。公開清單只儲存隨機編號，
+   認領時才將核准的欄位和圖片寫進公開檔案。圖片不佔用清單的文字容量。 */
 const PENDING_IMAGE_PREFIX = "pending/";
 const PENDING_IMAGE_CAPABILITY = "r2-v1";      // /ping 回報,前端與部署檢查用
 const PENDING_IMG_BYTES_MAX = 200 * 1024;      // 單張照片**解碼後**的位元組上限
@@ -1011,6 +1065,44 @@ async function deletePendingImages(env, keys){
   return failed;
 }
 
+/* Git 只保留一次性隨機票號，用來把「移除票號、更新小組」放在同一個 commit。
+   文字、時間、名片和物件位置留在私有 R2。票號不作為授權依據，也不放進新會員資料。
+   舊格式只讀，若移除指定項目後仍有舊記錄，禁止把剩餘個資重送 GitHub。 */
+const TICKET_RE = /^p_[0-9a-f]{32}$/;
+function isTicket(row){
+  return !!row && typeof row.ticket === "string" && TICKET_RE.test(row.ticket) && Object.keys(row).length === 1;
+}
+function applicantKey(ticket){ return "applicants/v1/" + ticket + ".json"; }
+function pendingId(row){ return isTicket(row) ? row.ticket : row && row.pid; }
+function safePendingIndex(list){
+  return Array.isArray(list) && list.every(isTicket) && new Set(list.map(pendingId)).size === list.length;
+}
+async function loadApplicant(env, row){
+  if(!isTicket(row)){
+    if(!row || row.ticket !== undefined || typeof row.name !== "string" || !MEMBER_ID_RE.test(row.pid || "")){
+      return {error:"pending_unreadable"};
+    }
+    return {entry:row};
+  }
+  if(!env.PENDING_IMAGES) return {error:"pending_image_store_unavailable"};
+  try{
+    const obj = await env.PENDING_IMAGES.get(applicantKey(row.ticket));
+    if(!obj) return {error:"pending_record_missing"};
+    const entry = await obj.json();
+    if(!entry || entry.pid !== row.ticket || typeof entry.name !== "string") return {error:"pending_unreadable"};
+    return {entry};
+  }catch(e){ return {error:"pending_record_unavailable"}; }
+}
+async function readApplicants(env, bytes){
+  let rows;
+  try{ rows = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : []; }
+  catch(e){ return {error:"pending_unreadable"}; }
+  if(!Array.isArray(rows) || rows.length > MAX_PENDING) return {error:"pending_unreadable"};
+  const result = await Promise.all(rows.map(row => loadApplicant(env, row)));
+  const failed = result.find(item => item.error);
+  return failed || {list:result.map(item => item.entry)};
+}
+
 async function handleIntake(request, env){
   const secret = env.INTAKE_SECRET;
   if(!secret) return json(env, { ok:false, error:"intake_disabled" }, 503);
@@ -1027,14 +1119,15 @@ async function handleIntake(request, env){
       count = d.count;
     }
   }catch(e){
-    if(e && e.code === "rate_limit_kv_missing") return json(env, { ok:false, error:"rate_limit_unavailable" }, 500);
+    return json(env, { ok:false, error:"rate_limit_unavailable" }, 503);
   }
 
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const good = timingSafeEqual(String(body && body.secret == null ? "" : body.secret), secret);
+  const good = timingSafeEqual(typeof body?.secret === "string" ? body.secret : "", secret);
   const elapsed = Date.now() - startedAt;
   if(elapsed < MIN_LOGIN_MS) await sleep(MIN_LOGIN_MS - elapsed);
-  try{ await env.RATE_LIMIT.put("intake:" + ip, JSON.stringify({ count: count+1, windowStart: Date.now() }), { expirationTtl: FAIL_WINDOW_SECONDS }); }catch(e){}
+  try{ await env.RATE_LIMIT.put("intake:" + ip, JSON.stringify({ count: count+1, windowStart: Date.now() }), { expirationTtl: FAIL_WINDOW_SECONDS }); }
+  catch(e){ return json(env, {ok:false, error:"rate_limit_unavailable"}, 503); }
   if(!good) return json(env, { ok:false, error:"bad_secret" }, 401);
 
   /* ★ 沒有 R2 就整個停下來,不退回「照片塞進 _pending.json」的舊行為。
@@ -1045,7 +1138,16 @@ async function handleIntake(request, env){
   }
 
   // pid 由這裡產生,不讓外面決定——它之後會出現在 R2 key、檔名與 DOM 屬性裡
-  const pid = "p_" + Date.now().toString(36) + Math.floor(Math.random()*1e6).toString(36);
+  // 照片歸檔只能在確認目前完全沒有待審件時清理。只回傳判斷結果，不讀姓名。
+  if(body.checkQueueOnly === true){
+    const read = await ghReadFile(env, await ghHeaders(env), PENDING_PATH);
+    if(!read.ok || read.bytes === null) return json(env, {ok:false, error:"pending_unreadable"}, 503);
+    let rows;
+    try{ rows = JSON.parse(new TextDecoder().decode(read.bytes)); }catch(e){ rows = null; }
+    if(!safePendingIndex(rows)) return json(env, {ok:false, error:"pending_migration_required"}, 409);
+    return json(env, {ok:true, queueEmpty:rows.length === 0});
+  }
+  const pid = "p_" + crypto.randomUUID().replace(/-/g, "");
   const applicant = sanitizeApplicantText(body && body.applicant, pid);
   if(!applicant) return json(env, { ok:false, error:"bad_applicant" }, 400);
 
@@ -1096,20 +1198,23 @@ async function handleIntake(request, env){
   /* 從這裡開始,任何失敗都要把剛才上傳的 R2 物件清掉 —— 否則會留下沒有任何 pending
      記錄指向它的孤兒。清理本身失敗不影響「這次是失敗」的結論(bucket 上另有 30 天的
      lifecycle rule 當最後保險),但絕不能把失敗回報成成功。 */
+  const storedKeys = uploaded.slice();
   const failWith = async (payload, status) => {
-    const left = await deletePendingImages(env, uploaded);
+    const left = await deletePendingImages(env, storedKeys);
     if(left.length) payload.orphanKeys = left.length;   // 只回數量,不回內容
     return json(env, payload, status);
   };
 
-  /* 讀-改-寫 data/_pending.json,帶樂觀鎖(pinned sha)重試。
-     為什麼要鎖:兩位新夥伴幾乎同時送出表單、或一筆 intake 撞上組長認領(認領也在寫
-     _pending)時,若各自「讀舊清單 → 追加 → 寫回」而不帶版本,後寫的會靜默蓋掉先寫的
-     —— 一筆申請憑空消失(表單卻回報成功),或把剛被認領移除的人又寫回待認領區「復活」、
-     被重複認領成兩位成員。做法與 /publish 一致:讀取時記下 blob sha,原封帶去寫,別人
-     先寫過 GitHub 就回 409/422,這時重讀最新版、重新合併、再寫,最多幾次。
-     全部重試用完仍失敗就 fail-closed 回錯誤 —— 表單資料留在回應試算表,可補救,
-     絕不靜默覆蓋。 */
+  const recordKey = applicantKey(pid);
+  try{
+    const saved = await env.PENDING_IMAGES.put(recordKey, JSON.stringify(applicant), {
+      onlyIf:{etagDoesNotMatch:"*"}, httpMetadata:{contentType:"application/json", cacheControl:"private, no-store"},
+    });
+    if(!saved) return await failWith({ok:false, error:"pending_record_conflict"}, 409);
+  }catch(e){ return await failWith({ok:false, error:"pending_record_unavailable"}, 502); }
+
+  // 只提交隨機票號。用 Git blob 版本防止同時收件或認領使待審清單互相覆蓋。
+  storedKeys.push(recordKey);
   const MAX_INTAKE_TRIES = 5;
   let pendingCount = 0;
   for(let attempt = 0; ; attempt++){
@@ -1133,7 +1238,8 @@ async function handleIntake(request, env){
     // read.bytes === null:還沒有這個檔,current 空、sha null(寫入時不帶 sha = 建立新檔)
     if(current.length >= MAX_PENDING) return await failWith({ ok:false, error:"pending_full", max:MAX_PENDING }, 409);
 
-    const next = current.concat([applicant]);
+    if(!safePendingIndex(current)) return await failWith({ ok:false, error:"pending_migration_required" }, 409);
+    const next = current.concat([{ticket:pid}]);
     const bytes = new TextEncoder().encode(JSON.stringify(next, null, 2) + "\n");
     /* 寫入上限與讀取上限刻意是同一個數字:永遠不要寫出一份自己讀不回來的檔案。
        照片移出去之後這個檔只剩文字,單筆有 MAX_PENDING_ENTRY_BYTES 的上限、筆數有
@@ -1143,10 +1249,21 @@ async function handleIntake(request, env){
       return await failWith({ ok:false, error:"pending_too_large", size:bytes.length, max:MAX_DATA_BYTES }, 409);
     }
     const res = await ghPutFile(env, headers, PENDING_PATH, bytesToB64(bytes),
-                                "新夥伴申請待認領：" + applicant.name, sha);
+                                "新增一筆待審申請", sha);
     if(res.ok){ pendingCount = next.length; break; }
     // stale_base = 我們帶去的 sha 已過期(別人在這中間寫過)→ 重讀重試,不覆蓋對方
     if(res.error === "stale_base" && attempt < MAX_INTAKE_TRIES - 1) continue;
+    // PUT 逾時時可能已經提交。重新查證，無法確定就保留私有副本，避免誤刪。
+    if(!res.status || res.status >= 500){
+      const confirm = await ghReadFile(env, headers, PENDING_PATH);
+      if(!confirm.ok) return json(env, {ok:false, error:"pending_write_uncertain"}, 502);
+      let after;
+      try{ after = confirm.bytes ? JSON.parse(new TextDecoder().decode(confirm.bytes)) : []; }
+      catch(e){ return json(env, {ok:false, error:"pending_write_uncertain"}, 502); }
+      if(!Array.isArray(after)) return json(env, {ok:false, error:"pending_write_uncertain"}, 502);
+      if(after.some(row => isTicket(row) && row.ticket === pid)){ pendingCount = after.length; break; }
+      if(res.error === "github_timeout") return json(env, {ok:false, error:"pending_write_uncertain"}, 502);
+    }
     return await failWith({ ok:false, error:res.error, status:res.status }, 502);
   }
   return json(env, { ok:true, pid, pending: pendingCount,
@@ -1165,7 +1282,7 @@ async function handleIntake(request, env){
    拿它當一支免費的 API。 */
 async function handleRead(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
 
   const paths = Array.isArray(body && body.paths) ? body.paths.slice(0, 20) : [];
@@ -1177,9 +1294,18 @@ async function handleRead(request, env){
   }
   const headers = await ghHeaders(env);
   const files = {};
-  const results = await Promise.all(paths.map(async p => {
+  const results = await Promise.all([...new Set(paths)].map(async p => {
+    // 只有不會把待審內容寫入草稿的新版後台可以取件，唯讀帳號只看已公開名錄。
+    if(p === PENDING_PATH && (isViewerSession(sess) || body.privatePending !== true)){
+      return {p, data:{exists:true, text:"[]\n"}};
+    }
     const r = await ghReadFile(env, headers, p);
     if(!r.ok) return { p, err: r };
+    if(p === PENDING_PATH){
+      const pending = await readApplicants(env, r.bytes);
+      if(pending.error) return {p, err:pending};
+      return {p, data:{exists:true, text:JSON.stringify(pending.list, null, 2) + "\n"}};
+    }
     return {
       p,
       data: r.bytes === null ? { exists:false } : {
@@ -1204,7 +1330,7 @@ async function handleRead(request, env){
    改成伺服器端交易之後:先原子移除記錄,ref 更新成功才刪照片 —— 順序與 /claim 相同。 */
 async function handleDropPending(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(isViewerSession(sess)) return json(env, { ok:false, error:"read_only" }, 403);
   const pid = String(body && body.pid == null ? "" : body.pid);
@@ -1225,19 +1351,21 @@ async function handleDropPending(request, env){
     try{ list = JSON.parse(new TextDecoder().decode(pend.bytes)); }
     catch(e){ return json(env, { ok:false, error:"pending_unreadable" }, 502); }
     if(!Array.isArray(list)) return json(env, { ok:false, error:"pending_unreadable" }, 502);
-    const idx = list.findIndex(a => a && a.pid === pid);
+    const idx = list.findIndex(row => pendingId(row) === pid);
     if(idx < 0) return json(env, { ok:false, error:"already_claimed", pid }, 409);
 
     // 這一筆在 R2 佔用的 key。只有 ref 更新成功之後才拿它去刪。
-    const usedKeys = [];
-    const pr = list[idx].photoRefs;
+    const item = await loadApplicant(env, list[idx]);
+    if(item.error) return json(env, {ok:false, error:item.error}, 502);
+    const usedKeys = isTicket(list[idx]) ? [applicantKey(pid)] : [];
+    const pr = item.entry.photoRefs;
     if(pr && typeof pr === "object"){
       for(const r of [pr.image, pr.card].concat(Array.isArray(pr.products) ? pr.products : [])){
         if(r && typeof r.key === "string" && keyBelongsToPid(r.key, pid)) usedKeys.push(r.key);
       }
     }
-    const name = str(list[idx].name, 80);
     list.splice(idx, 1);
+    if(!safePendingIndex(list)) return json(env, {ok:false, error:"pending_migration_required"}, 409);
 
     const baseBlobShas = {};
     if(tm.map.has(PENDING_PATH)) baseBlobShas[PENDING_PATH] = tm.map.get(PENDING_PATH);
@@ -1245,7 +1373,7 @@ async function handleDropPending(request, env){
     const r = await commitWithVersionCheck(env, headers, {
       files: [{ path: PENDING_PATH, contentB64: bytesToB64(enc.encode(JSON.stringify(list, null, 2) + "\n")) }],
       remove: [], baseHashes:{}, baseBlobShas, assetPaths: [], sess,
-      message: "刪除待認領申請：" + name + "（" + String(sess.u || "").slice(0, 32) + "）",
+      message: "移除一筆待審申請",
     });
     if(r.ok){
       const left = env.PENDING_IMAGES ? await deletePendingImages(env, usedKeys) : usedKeys;
@@ -1270,7 +1398,7 @@ async function handleDropPending(request, env){
      放的正是還沒被認領的人的名片。呼叫端只送 pid + 欄位 + 索引。 */
 async function handlePendingPhoto(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   /* 唯讀帳號在後台看不到待認領區(renderPending 整塊不渲染)。這裡再擋一次 ——
      授權判斷只寫在前端等於沒寫。 */
@@ -1297,11 +1425,11 @@ async function handlePendingPhoto(request, env){
   try{ list = JSON.parse(new TextDecoder().decode(read.bytes)); }
   catch(e){ return json(env, { ok:false, error:"pending_unreadable" }, 502); }
   if(!Array.isArray(list)) return json(env, { ok:false, error:"pending_unreadable" }, 502);
-  const a = list.find(x => x && x.pid === pid);
-  /* 找不到 = 已經被別人認領或刪掉了。回 409(與 /claim、/drop-pending 同一個碼),
-     前端就知道該重新整理待認領區,而不是以為照片壞了。 */
-  if(!a) return json(env, { ok:false, error:"already_claimed", pid }, 409);
-
+  const row = list.find(x => pendingId(x) === pid);
+  if(!row) return json(env, { ok:false, error:"already_claimed", pid }, 409);
+  const item = await loadApplicant(env, row);
+  if(item.error) return json(env, {ok:false, error:item.error}, 502);
+  const a = item.entry;
   const pr = a.photoRefs;
   const ref = !pr || typeof pr !== "object" ? null
     : field === "image" ? pr.image
@@ -1360,7 +1488,7 @@ const AUDIT_MAX_PAGES = 20;          // 20 × 1000 = 20000 個物件,遠超過�
 
 async function handlePendingAudit(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(sessionRole(sess) !== "owner") return json(env, { ok:false, error:"forbidden_path", path:PENDING_PATH }, 403);
   if(!env.PENDING_IMAGES) return json(env, { ok:false, error:"pending_image_store_unavailable" }, 503);
@@ -1368,14 +1496,9 @@ async function handlePendingAudit(request, env){
   const headers = await ghHeaders(env);
   const read = await ghReadFile(env, headers, PENDING_PATH);
   if(!read.ok) return json(env, { ok:false, error:read.error, status:read.status }, 502);
-  let list = [];
-  if(read.bytes !== null){
-    try{ list = JSON.parse(new TextDecoder().decode(read.bytes)); }
-    catch(e){ return json(env, { ok:false, error:"pending_unreadable" }, 502); }
-    if(!Array.isArray(list)) return json(env, { ok:false, error:"pending_unreadable" }, 502);
-  }
-
-  // _pending.json 目前引用到的每一個 key
+  const inventory = await readApplicants(env, read.bytes);
+  if(inventory.error) return json(env, {ok:false, error:inventory.error}, 502);
+  const list = inventory.list;
   const referenced = new Map();        // key → pid
   for(const a of list){
     const pr = a && a.photoRefs;
@@ -1420,7 +1543,17 @@ async function handlePendingAudit(request, env){
     for(const k of referenced.keys()) if(!seen.has(k)) missingRefs++;
   }
 
-  return json(env, { ok:true,
+  // 只盤點，不回傳姓名或私有物件路徑。收件與提交可能尚在進行，不能自動刪除差集。
+  const activeRecords = new Set(list.map(a => applicantKey(a.pid)));
+  let extraRecords = null;
+  try{
+    const page = await env.PENDING_IMAGES.list({prefix:"applicants/v1/",limit:1000});
+    if(page && !page.truncated && Array.isArray(page.objects)){
+      extraRecords = page.objects.filter(o => !activeRecords.has(o.key)).length;
+    }
+  }catch(e){ /* null 表示無法完整盤點，不可當作零。 */ }
+
+  return json(env, { ok:true, extraRecords,
     pending: list.length,
     referenced: referenced.size,
     objects, bytes, orphans, orphanBytes,
@@ -1560,7 +1693,7 @@ async function resolvePendingPhotos(env, a, memberId, allowMissing){
 /* 申請 → 成員卡。照片的檔名由 resolvePendingPhotos() 決定,帶**內容雜湊**:
    檔名只由成員 id 決定的話,兩個人同時替同一位換照片就會寫到同一個路徑,而 images/
    的寫入沒有版本鎖 → 後寫的靜默蓋掉先寫的,雙方都不會收到任何錯誤。 */
-function applicantToMember(a, memberId, pid, names, warnings){
+function applicantToMember(a, memberId, names, warnings){
   const arr = v => (Array.isArray(v) ? v : []).slice(0, INTAKE_LIST_MAX).map(x => str(x)).filter(Boolean);
   return {
     id: memberId, number:"", name: str(a.name, 80), title: str(a.title),
@@ -1568,9 +1701,9 @@ function applicantToMember(a, memberId, pid, names, warnings){
     want: arr(a.want), tagline: arr(a.tagline),
     image: names.image, card: names.card, products: names.products.slice(),
     company: str(a.company), business_items: str(a.business_items),
-    website: str(a.website),
+    website: normalizeWebsite(a.website).url || "",
     dataIssue: true,              // 自填資料請組長過目一次,前台會顯示「資料需確認」
-    claimedFrom: pid,             // ★ 事後判斷「這張卡是從哪一筆申請來的」的唯一依據
+
     photoNotes: (warnings && warnings.length) ? warnings.slice() : undefined,
     updatedAt: new Date().toISOString(),
   };
@@ -1578,7 +1711,7 @@ function applicantToMember(a, memberId, pid, names, warnings){
 
 async function handleClaim(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(isViewerSession(sess)) return json(env, { ok:false, error:"read_only" }, 403);
 
@@ -1623,7 +1756,7 @@ async function handleClaim(request, env){
       catch(e){ return json(env, { ok:false, error:"pending_unreadable" }, 502); }
       if(!Array.isArray(list)) return json(env, { ok:false, error:"pending_unreadable" }, 502);
     }
-    const idx = list.findIndex(a => a && a.pid === pid);
+    const idx = list.findIndex(row => pendingId(row) === pid);
     // ★★ 這一行就是重複認領的擋門:別人先認領走了,這裡就找不到了 ★★
     if(idx < 0) return json(env, { ok:false, error:"already_claimed", pid }, 409);
 
@@ -1647,7 +1780,10 @@ async function handleClaim(request, env){
     /* ★ 這一筆申請在**這次嘗試**看到的樣子。外層重試會重新讀 _pending.json,
        如果同一個 pid 的內容(姓名、photoRefs…)在兩次嘗試之間被改過,沿用第一次的解析
        結果就會出現「用舊照片建卡、卻去刪新照片」這種混合快照。fail-closed 擋掉。 */
-    const fp = await sha256Hex(new TextEncoder().encode(JSON.stringify(list[idx])));
+    const item = await loadApplicant(env, list[idx]);
+    if(item.error) return json(env, {ok:false, error:item.error}, 502);
+    const applicant = item.entry;
+    const fp = await sha256Hex(new TextEncoder().encode(JSON.stringify(applicant)));
     if(fingerprint && fingerprint !== fp){
       return json(env, { ok:false, error:"pending_changed", pid }, 409);
     }
@@ -1655,7 +1791,7 @@ async function handleClaim(request, env){
       fingerprint = fp;
       memberId = gid + "_m_" + Date.now().toString(36) + Math.floor(Math.random()*1e5).toString(36);
       const allowMissing = (body && body.allowMissingImages) === true;
-      const ph = await resolvePendingPhotos(env, list[idx], memberId, allowMissing);
+      const ph = await resolvePendingPhotos(env, applicant, memberId, allowMissing);
       if(!ph.ok){
         return json(env, { ok:false, error:ph.error, field:ph.field, fields:ph.fields, reason:ph.reason }, 409);
       }
@@ -1663,23 +1799,27 @@ async function handleClaim(request, env){
     }
     const ph = photo;
     const warnings = (ph.missing || []).map(f => ({ field:f, reason:"missing_at_claim" }))
-      .concat(Array.isArray(list[idx].photoWarnings) ? list[idx].photoWarnings : []);
+      .concat(Array.isArray(applicant.photoWarnings) ? applicant.photoWarnings : []);
     /* 這一筆申請在 R2 佔用的 key。只有 Git ref 更新成功之後才拿它去刪。 */
-    const usedKeys = [];
-    const prRefs = list[idx].photoRefs;
+    const usedKeys = isTicket(list[idx]) ? [applicantKey(pid)] : [];
+    const prRefs = applicant.photoRefs;
     if(prRefs && typeof prRefs === "object"){
       for(const r of [prRefs.image, prRefs.card].concat(Array.isArray(prRefs.products) ? prRefs.products : [])){
-        if(r && typeof r.key === "string") usedKeys.push(r.key);
+        if(r && keyBelongsToPid(r.key, pid)) usedKeys.push(r.key);
       }
     }
 
     const files = ph.files.slice();
-    const member = applicantToMember(list[idx], memberId, pid, ph.names, warnings);
+    const member = applicantToMember(applicant, memberId, ph.names, warnings);
     groupBody.members.push(member);
     list.splice(idx, 1);
+    if(!safePendingIndex(list)) return json(env, {ok:false, error:"pending_migration_required"}, 409);
 
     const enc = new TextEncoder();
-    files.push({ path: dataPath,     contentB64: bytesToB64(enc.encode(JSON.stringify(groupBody, null, 2) + "\n")) });
+    const text = JSON.stringify(groupBody, null, 2) + "\n";
+    const why = checkDataFileBody(dataPath, text);
+    if(why) return json(env, {ok:false, error:"bad_data_file", reason:why}, 400);
+    files.push({ path: dataPath,     contentB64: bytesToB64(enc.encode(text)) });
     files.push({ path: PENDING_PATH, contentB64: bytesToB64(enc.encode(JSON.stringify(list, null, 2) + "\n")) });
 
     /* 版本基準用剛才那棵 tree 裡的 blob sha —— 與我們讀到的內容來自同一個快照,
@@ -1688,11 +1828,10 @@ async function handleClaim(request, env){
     if(tm.map.has(dataPath)) baseBlobShas[dataPath] = tm.map.get(dataPath);
     if(tm.map.has(PENDING_PATH)) baseBlobShas[PENDING_PATH] = tm.map.get(PENDING_PATH);
 
-    const who = String(sess.u || "").slice(0, 32);
     const r = await commitWithVersionCheck(env, headers, {
       files, remove: [], baseHashes:{}, baseBlobShas, blobCache,
       assetPaths: files.filter(f => !f.path.startsWith("data/")).map(f => f.path), sess,
-      message: "認領新夥伴：" + (member.name || "") + "（" + code.toUpperCase() + "・" + who + "）",
+      message: "認領新夥伴：" + code.toUpperCase(),
     });
     if(r.ok){
       /* ★ Git ref 已經更新成功,現在才刪 R2。順序反過來的話,commit 失敗就會留下
@@ -1723,7 +1862,7 @@ async function handleClaim(request, env){
 async function handlePublish(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
   const { session, content, files } = body || {};
-  const sess = await verifySession(session, env.SESSION_SECRET);
+  const sess = await verifySession(session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
 
   /* ★ 唯讀帳號的總開關 ★
@@ -1734,9 +1873,7 @@ async function handlePublish(request, env){
 
   // 誰發布的:記進 commit 訊息。帳號在登入時已過 USERNAME_RE(無空白/控制字元)且長度受限,
   // 這裡再截一次長度,確保任何情況下都不會把奇怪的東西寫進 git 歷史。
-  const who = String(sess.u || "").slice(0, 32);
-  const grp = String(sess.g || "").slice(0, 8);
-  const by = who ? "（" + who + (grp ? "・" + grp : "") + "）" : "";
+
 
   /* data.js 現在是由 GitHub Action 從 data/*.json 合併產生的產出物,沒有人該直接寫它。
      舊版編輯頁(還開著沒重新整理的分頁)會送 content;明確擋下並請他重新整理,
@@ -1754,6 +1891,7 @@ async function handlePublish(request, env){
     if(!f || typeof f.path !== "string" || f.path.includes("..")){
       return json(env, { ok:false, error:"bad_file_path", path: f && f.path }, 400);
     }
+    if(f.path === PENDING_PATH) return json(env, {ok:false, error:"private_pending_only"}, 403);
     const isData = f.path.startsWith("data/");
     if(isData){
       // ★ 真正的權限檢查:組長送出別組的檔案會在這裡被擋下,前端怎麼改都沒用 ★
@@ -1800,7 +1938,7 @@ async function handlePublish(request, env){
     files: fileList, remove: removePaths.list, baseHashes, sess,
     baseBlobShas: (body && typeof body.baseBlobShas === "object" && body.baseBlobShas) || {},
     assetPaths: fileList.filter(f => !f.path.startsWith("data/")).map(f => f.path),
-    message: "更新會員名錄・" + label + by,
+    message: "更新會員名錄・" + label,
   });
   if(!r.ok) return json(env, r.body, r.status);
   const live = await updateLiveSnapshot(env, {
@@ -1936,6 +2074,72 @@ async function checkIndexInvariant(env, headers, o){
    head、只提交一次,重試交給外層的「輪」(handleMemberUpdateApply)。外層每一輪還要重讀
    組檔、重新比對審核者看到的值,這件事 commitWithVersionCheck 自己做不到;兩層各自重試 3 次
    的話,最壞會是 9 次提交,超過子請求預算。 */
+// 圖檔公開前檢查常見的定位、拍攝與文字中繼資料。只檢查檔頭與區段，
+// 不推測照片像素裡的電話、住址等內容。看到不支援的格式，保留私有原件請管理員重匯。
+function canPublishImage(path, b){
+  const n = b.length;
+  const tag = i => String.fromCharCode(...b.subarray(i, i + 4));
+  const size = (i, le) => new DataView(b.buffer, b.byteOffset + i, 4).getUint32(0, le);
+  if(/\.jpe?g$/.test(path)){
+    if(b[0] !== 255 || b[1] !== 216 || b[n-2] !== 255 || b[n-1] !== 217) return false;
+    let scan = false;
+    for(let i=2; i<n;){
+      if(b[i++] !== 255){ if(!scan) return false; continue; }
+      while(i<n && b[i] === 255) i++;
+      const m = b[i++];
+      if(m === 217) return scan && i === n;
+      if(scan && (m === 0 || (m >= 208 && m <= 215))) continue;
+      if(m === 225 || m === 237 || m === 254 || i+2 > n) return false; // EXIF、XMP、IPTC、註解
+      const len = b[i]*256 + b[i+1];
+      if(len < 2 || i + len > n) return false;
+      if(m === 218) scan = true;
+      i += len;
+    }
+    return false;
+  }
+  if(path.endsWith(".png")){
+    if(n < 33 || size(0,false) !== 0x89504e47 || size(4,false) !== 0x0d0a1a0a || tag(12) !== "IHDR") return false;
+    let pixels = false;
+    for(let i=8; i+12<=n;){
+      const k = tag(i+4), len = size(i,false);
+      if(["eXIf","iTXt","zTXt","tEXt","tIME"].includes(k)) return false;
+      if(k === "IDAT") pixels = true;
+      i += 12+len;
+      if(k === "IEND") return pixels && len === 0 && i === n;
+    }
+    return false;
+  }
+  if(path.endsWith(".webp") && n>=20 && tag(0)==="RIFF" && tag(8)==="WEBP" && size(4,true)+8 === n){
+    let pixels = false, i = 12;
+    while(i+8<=n){
+      const k = tag(i), len = size(i+4,true);
+      if(k === "EXIF" || k === "XMP ") return false;
+      if(k === "VP8 " || k === "VP8L" || k === "ANMF") pixels = true;
+      i += 8 + len + (len & 1);
+    }
+    return pixels && i === n;
+  }
+  return false;
+}
+
+function checkNewImages(files){
+  const images = files.filter(f => !f.remove && f.path.startsWith("images/"));
+  if(!images.length) return null;
+  const refs = new Set();
+  for(const f of files){
+    if(f.remove || !/^data\/[a-z0-9]+\.json$/.test(f.path)) continue;
+    const doc = JSON.parse(new TextDecoder().decode(b64ToBytes(f.contentB64)));
+    for(const m of doc.members || []){
+      for(const name of [m.image,m.card,...(m.products || [])]) if(name) refs.add("images/" + name);
+    }
+  }
+  for(const f of images){
+    if(!refs.has(f.path)) return "photo_not_linked";
+    if(!canPublishImage(f.path, b64ToBytes(f.contentB64))) return "photo_review_required";
+  }
+  return null;
+}
+
 async function commitWithVersionCheck(env, headers, opts){
   const { files, remove, baseHashes, sess, message } = opts;
   const branch = env.GH_BRANCH || "main";
@@ -1949,17 +2153,8 @@ async function commitWithVersionCheck(env, headers, opts){
   let made = null;
 
   for(let attempt = 0; ; attempt++){
-    /* ★★ 順序很重要:先取 head,之後**所有**讀取都釘在 head.commitSha 這個快照上 ★★
-       第一次嘗試時同時並發建立圖片 blob(blob 是內容定址、不碰 ref,不影響快照一致性)。 */
-    let head;
-    if(attempt === 0){
-      const [blobsRes, headRes] = await Promise.all([ghCreateBlobs(env, headers, files, opts.blobCache), ghHead(env, headers, branch)]);
-      if(!blobsRes.ok) return { ok:false, status:502, body:{ ok:false, error:blobsRes.error, status:blobsRes.status } };
-      made = blobsRes;
-      head = headRes;
-    } else {
-      head = await ghHead(env, headers, branch);
-    }
+    // 每次嘗試都以同一個版本做完權限、資料與照片檢查，通過後才建立公開檔案。
+    const head = await ghHead(env, headers, branch);
     if(!head.ok) return { ok:false, status:502, body:{ ok:false, error:head.error, status:head.status } };
     const REF = head.commitSha;
 
@@ -1983,7 +2178,7 @@ async function commitWithVersionCheck(env, headers, opts){
     };
 
     /* 組長的分組代號是否仍在 _index 裡（用同一個快照讀）。 */
-    if(sessionRole(sess) === "leader" && (files.some(f => f.path.startsWith("data/")) || (remove||[]).length)){
+    if(sessionRole(sess) === "leader" && (files.length || (remove||[]).length)){
       const gotIdx = await getIndexText();
       let gid = null;
       if(gotIdx.ok){
@@ -2021,6 +2216,12 @@ async function commitWithVersionCheck(env, headers, opts){
     const bad = await checkIndexInvariant(env, headers, { files, remove, treeMap, ref:REF, indexText: cachedIndexText });
     if(bad) return bad;
 
+    if(!made){
+      const issue = checkNewImages(files);
+      if(issue) return {ok:false,status:400,body:{ok:false,error:issue}};
+      made = await ghCreateBlobs(env, headers, files, opts.blobCache);
+      if(!made.ok) return { ok:false, status:502, body:{ ok:false, error:made.error, status:made.status } };
+    }
     const payload = files.map(f => ({ path:f.path, contentB64:f.contentB64 }))
                          .concat((remove || []).map(p => ({ path:p, remove:true })));
     const res = await ghCommitFiles(env, headers, branch, payload, message, head.commitSha, head.treeSha, made.blobShas);
@@ -2436,7 +2637,7 @@ async function readIndexMapSite(env){
 /* 後台端點共用的開頭:解析 → session → 唯讀擋下 → R2 有沒有綁。 */
 async function memberUpdateAuth(request, env){
   let body; try{ body = await request.json(); }catch(e){ return { resp: json(env, { ok:false, error:"bad_request" }, 400) }; }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return { resp: json(env, { ok:false, error:"session_expired" }, 401) };
   // 唯讀帳號在後台整塊看不到;這裡再擋一次 —— 授權只寫在前端等於沒寫
   if(isViewerSession(sess)) return { resp: json(env, { ok:false, error:"read_only" }, 403) };
@@ -2490,7 +2691,7 @@ async function handleMemberUpdate(request, env){
       fails = d;
     }
   }catch(e){
-    // 寧可明講「節流壞了」(Apps Script 會自動補送),也不要在沒有防猜密碼的情況下照收
+    // 讓 Apps Script 收到明確失敗，保留回應以供補送。
     if(e && e.code === "rate_limit_kv_missing") return json(env, { ok:false, error:"rate_limit_unavailable" }, 500);
     return json(env, { ok:false, error:"rate_limit_unavailable" }, 503);
   }
@@ -3116,7 +3317,7 @@ async function handleMemberUpdateApply(request, env){
         baseHashes:{}, baseBlobShas:{ [dataPath]: read.sha }, blobCache, assetPaths: imgFiles.map(x => x.path), sess,
         indexCache: idx.sha ? { sha: idx.sha, text: idx.text } : undefined,
         maxTries: 1,
-        message: "夥伴資料更新：" + str(member.name, 80) + "（" + code + "・" + who + "）",
+        message: "夥伴資料更新：" + code,
       });
       // h.
       if(r.ok){ committed = { r, warnings, dataIssueCleared, commitFiles }; break; }
@@ -3202,7 +3403,7 @@ async function handleMemberUpdateDrop(request, env){
    子請求最多 11:R2 list ≤5(請求)、list ≤5(照片)、delete 1。 */
 async function handleMemberUpdateDropBatch(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(sessionRole(sess) !== "owner") return json(env, { ok:false, error:"admin_only" }, 403);
   if(!env.PENDING_IMAGES) return json(env, { ok:false, error:"pending_image_store_unavailable" }, 503);
@@ -3488,7 +3689,6 @@ async function handleRecycleRestore(request, env){
 
   const memberId = rec.member.id;
   const name = recycleText(rec.member.name, 80);
-  const who = String(sess.u || "").slice(0, 32);
   const key = recycleKey(rid);
   let committed = null;
   try{
@@ -3527,7 +3727,7 @@ async function handleRecycleRestore(request, env){
         baseHashes:{}, baseBlobShas:{ [dataPath]: read.sha }, blobCache:{}, assetPaths: [], sess,
         indexCache: idx.sha ? { sha: idx.sha, text: idx.text } : undefined,
         maxTries: 1,
-        message: "救回刪除的夥伴：" + name + "（" + code + "・" + who + "）",
+        message: "救回刪除的夥伴：" + code,
       });
       if(r.ok){ committed = Object.assign({ committedB64 }, r); break; }
       const e = r.body && r.body.error;
@@ -3568,7 +3768,7 @@ async function handleRecycleRestore(request, env){
    子請求 1:R2 delete。 */
 async function handleRecycleDrop(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
-  const sess = await verifySession(body && body.session, env.SESSION_SECRET);
+  const sess = await verifySession(body && body.session, env);
   if(!sess) return json(env, { ok:false, error:"session_expired" }, 401);
   if(sessionRole(sess) !== "owner") return json(env, { ok:false, error:"admin_only" }, 403);
   if(!env.PENDING_IMAGES) return json(env, { ok:false, error:"pending_image_store_unavailable" }, 503);
@@ -3622,7 +3822,7 @@ async function handleVisitor(request, env){
       count = d.count;
     }
   }catch(e){
-    if(e && e.code === "rate_limit_kv_missing") return json(env, { ok:false, error:"rate_limit_unavailable" }, 500);
+    return json(env, { ok:false, error:"rate_limit_unavailable" }, 503);
   }
 
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
@@ -3642,7 +3842,8 @@ async function handleVisitor(request, env){
     if(!fields[k]) return json(env, { ok:false, error:"missing_field", field:k }, 400);
   }
 
-  try{ await env.RATE_LIMIT.put("visitor:" + ip, JSON.stringify({ count: count+1, windowStart: Date.now() }), { expirationTtl: FAIL_WINDOW_SECONDS }); }catch(e){}
+  try{ await env.RATE_LIMIT.put("visitor:" + ip, JSON.stringify({ count: count+1, windowStart: Date.now() }), { expirationTtl: FAIL_WINDOW_SECONDS }); }
+  catch(e){ return json(env, {ok:false, error:"rate_limit_unavailable"}, 503); }
 
   const form = new URLSearchParams();
   for(const k of ["name","phone","line","job","referrer"]){
@@ -3665,72 +3866,47 @@ async function handleVisitor(request, env){
   }
 }
 
-/* 公開的訪客瀏覽計數：不需要密碼、不佔登入錯誤額度。
-   scope="site" 累計全站；scope="member"&id=<成員id> 累計單一成員頁，回傳遞增後的數字。
-   讀-改-寫非原子（Workers KV 特性），對這種展示用計數可接受；偶爾平行存取可能少算一兩次。
-
-   ★ 一定要用獨立的 VIEWS 命名空間，沒綁就不計數 ★
-   原本沒綁 VIEWS 時會退回用 RATE_LIMIT —— 也就是防暴力破解那一個。這條路很危險：
-   這個端點是公開的、免密碼、不限流，而且**每一次呼叫都寫一次 KV**；前台每個訪客
-   開名錄就會打一次。免費方案每天 1000 次寫入用完之後，登入那條路的 KV 寫入也會
-   一起失敗，全會（包含總管理員）都登不進後台。任何人用 curl 跑個迴圈就做得到。
-   一個「展示用的計數器」不該和「登入」共用同一個失敗範圍，所以這裡不再退而求其次：
-   沒綁 VIEWS 就回 views_disabled，前端會安靜地不顯示計數（app.js 本來就這樣處理）。 */
-const VIEW_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/* 展示用累計數，既有 VIEWS 只讀取初值，不寫 KV，也不用登入的 RATE_LIMIT。
+   每個計數器一秒內的快速重載合併計次，R2 條件寫入避免多人同時重設計數。
+   不儲存訪客 IP 或瀏覽歷程。可選配 VIEW_LIMITER 在讀 R2 前先節流。 */
+const VIEW_WRITE_INTERVAL = 1000;
 async function handleViews(request, env){
-  const kv = env.VIEWS;
-  if(!kv || typeof kv.get !== "function" || typeof kv.put !== "function"){
-    return json(env, { ok:false, error:"views_disabled" }, 200);   // 前端會安靜地不顯示計數，不讓頁面出錯
-  }
-  let body; try{ body = await request.json(); }catch(e){ body = {}; }
-  const scope = body && body.scope;
-  let key;
-  if(scope === "site"){
-    key = "views:site";
-  } else if(scope === "member" && VIEW_ID_RE.test((body && body.id) || "")){
-    key = "views:member:" + body.id;
-  } else {
-    return json(env, { ok:false, error:"bad_scope" }, 400);
-  }
-  let n = null;
-  let viewsReadOk = false;
+  const store = env.PENDING_IMAGES;
+  if(!env.VIEWS || !store) return json(env, {ok:false, error:"views_disabled"});
+  let body;
+  try{ body = await request.json(); }catch(e){}
+  const member = body?.scope === "member" && typeof body.id === "string" && MEMBER_ID_RE.test(body.id);
+  if(!member && body?.scope !== "site") return json(env, {ok:false, error:"bad_scope"}, 400);
+  const counter = member ? "member:" + body.id : "site";
+  const key = "metrics/v1/" + counter;
   try{
-    const raw = await kv.get(key);
-    viewsReadOk = true;                       // 讀到了(不論有沒有值);null 代表「這個 key 還不存在」
-    if(raw != null) n = parseInt(raw, 10) || 0;
-  }catch(e){ /* VIEWS 讀取失敗:見下方,絕不接手、也絕不覆寫 */ }
-
-  /* VIEWS 這次讀不到目前的值(KV 暫時性抖動)就別寫回去。若硬要往下走,會用一個過時的數字
-     覆蓋掉較新的儲存值 —— 接手分支會拿 RATE_LIMIT 的舊值、否則退回 0,兩者都會讓前台
-     計數倒退(例如已接手到 620,抖一下就被寫成 501 或 1)。這是展示用計數器,這一次不計數
-     即可,前端拿到非 ok 會靜默隱藏該格,下一次讀成功就恢復。 */
-  if(!viewsReadOk){
-    return json(env, { ok:false, error:"views_unavailable" }, 200);
-  }
-
-  /* 一次性接手舊數字:VIEWS 是新命名空間,綁上去的那一刻裡面是空的,計數會從 0 重來。
-     舊值還躺在 RATE_LIMIT 裡(當年沒綁 VIEWS 時寫進去的,沒設過期時間),key 名稱兩邊
-     完全一樣,所以第一次遇到某個 key 就去那裡撈一次,撈到就從那個數字接著加。
-     全站總數與 93 位成員各自的數字都會自動接回來,不必手動一筆一筆抄。
-
-     只有在「VIEWS 讀取成功、且確定沒有這個 key(n 仍為 null)」時才接手 —— 讀取例外已在上面
-     擋掉,不會誤觸接手把較新值蓋掉。這條路只「讀」RATE_LIMIT,不寫 —— 上面那段在意的是寫入
-     額度,讀取不佔額度,失敗範圍仍分開。每個 key 也只會走這一次:接手後 VIEWS 就有值了。 */
-  if(n === null){
-    const old = env.RATE_LIMIT;
-    if(old && typeof old.get === "function" && old !== kv){
-      try{
-        const raw = await old.get(key);
-        if(raw != null) n = parseInt(raw, 10) || 0;
-      }catch(e){ /* 舊命名空間讀不到就從 0 起算 */ }
+    if(env.VIEW_LIMITER){
+      const limit = await env.VIEW_LIMITER.limit({key:request.headers.get("CF-Connecting-IP") || "unknown"});
+      if(!limit.success) return json(env, {ok:false, error:"too_many_views"}, 429);
     }
-  }
-  if(n === null || !(n >= 0)) n = 0;
-
-  n += 1;
-  try{ await kv.put(key, String(n)); }
-  catch(e){ return json(env, { ok:false, error:"write_failed", count:n }, 200); }
-  return json(env, { ok:true, count:n });
+    if(member){
+      const snap = await store.get(LIVE_SNAPSHOT_KEY);
+      const groups = snap && (await snap.json()).groups;
+      if(!Array.isArray(groups) || !groups.some(g => g.members.some(m => m.id === body.id))){
+        return json(env, {ok:false, error:"views_unavailable"});
+      }
+    }
+    const obj = await store.get(key);
+    const prev = obj ? await obj.json() : {count:Number(await env.VIEWS.get("views:" + counter) || 0), at:0};
+    if(!Number.isSafeInteger(prev.count) || prev.count < 0 || !Number.isFinite(prev.at)) throw new Error();
+    const now = Date.now();
+    if(now - prev.at < VIEW_WRITE_INTERVAL) return json(env, {ok:true, count:prev.count});
+    const next = {count:prev.count + 1, at:now};
+    const saved = await store.put(key, JSON.stringify(next), {
+      onlyIf:obj ? {etagMatches:obj.etag} : {etagDoesNotMatch:"*"},
+    });
+    if(saved) return json(env, {ok:true, count:next.count});
+    // 其他請求先存入，顯示有效的新值。
+    const current = await store.get(key);
+    const count = current && (await current.json()).count;
+    if(Number.isSafeInteger(count) && count >= prev.count) return json(env, {ok:true, count});
+  }catch(e){ /* 展示用數字不可用時，保持名錄正常運作。 */ }
+  return json(env, {ok:false, error:"views_unavailable"});
 }
 
 /* ══ 即時上線層（R2 Live Overlay：<5 秒公開更新）═══════════════════════════
@@ -3770,7 +3946,7 @@ function assembleGroupsForLive(indexArr, bodyByPath){
     for(const k of LIVE_GROUP_KEY_ORDER){
       g[k] = LIVE_INDEX_KEYS.has(k) ? (entry[k] ?? "") : (body[k] ?? (k === "members" || k === "recruiting" ? [] : ""));
     }
-    groups.push(g);
+    groups.push(publicGroup(g));
   }
   return groups;
 }
@@ -4041,7 +4217,7 @@ async function handleLive(request, env){
   }
   if(clientV && Array.isArray(snap.superseded) && snap.superseded.includes(clientV)){
     return liveJson(env, { ok: true, live: true, fresh: false, version: snap.version, at: snap.at,
-      groups: snap.groups, liveImages: activeImgs });
+      groups: (snap.groups || []).map(publicGroup), liveImages: activeImgs });
   }
 
   /* 陌生的靜態版本在 15 分鐘視窗內:可能是舊 CDN 頁(應推給他 snapshot),也可能是有人直接合併 PR 改了 main。
@@ -4079,7 +4255,7 @@ async function handleLive(request, env){
     return liveJson(env, { ok: true, live: true, fresh: true, version: snap.version, liveImages: activeAfter });
   }
   return liveJson(env, { ok: true, live: true, fresh: false, version: snap.version, at: snap.at,
-    groups: snap.groups, liveImages: activeAfter });
+    groups: (snap.groups || []).map(publicGroup), liveImages: activeAfter });
 }
 
 async function handleLiveImg(request, env, rawName){

@@ -878,7 +878,7 @@
           <div class="hint">試試姓名、行業關鍵字或成員編號</div>
           <div class="empty-actions">
             <a class="back-btn" href="groups.html">${I.megaphone} 看看各組招募中的席次</a>
-            <a class="back-btn" href="visitor.html?q=${qParam}">${I.ticket} 報名參訪,現場認識更多夥伴</a>
+            <a class="back-btn" href="visitor.html#q=${qParam}">${I.ticket} 報名參訪,現場認識更多夥伴</a>
             <a class="back-btn" href="#/">${I.arrowL} 回到總覽</a>
           </div>
         </div>`;
@@ -935,7 +935,7 @@
           </section>`;
       }
       if(totalMatched > 0){
-        html += `<div class="visit-nudge search-nudge">${I.ticket}<div class="visit-nudge-text"><b>想認識上面這 ${totalMatched} 位夥伴？</b><span>來參訪一次例會，一次跟大家面對面對接。</span></div><a class="visit-nudge-btn" href="visitor.html?q=${qParam}">我要報名參訪</a></div>`;
+        html += `<div class="visit-nudge search-nudge">${I.ticket}<div class="visit-nudge-text"><b>想認識上面這 ${totalMatched} 位夥伴？</b><span>來參訪一次例會，一次跟大家面對面對接。</span></div><a class="visit-nudge-btn" href="visitor.html#q=${qParam}">我要報名參訪</a></div>`;
       }
     }
     app.innerHTML = html;

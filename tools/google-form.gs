@@ -40,9 +40,11 @@
 function createVisitorForm() {
   guardAlreadyCreated_("VISITOR_FORM_EDIT_URL", "createVisitorForm", "來賓參訪報名");
   var form = FormApp.create("雲榮鑽石分會・來賓參訪報名");
+  form.setPublishingSummary(false);
   form.setDescription(
     "感謝你的參訪意願!填寫約 1 分鐘,送出後分會夥伴會與你聯繫確認場次與細節。\n" +
-    "例會時間:每週四 06:30–09:00(Zoom 線上會議)。"
+    "例會時間:每週四 06:30–09:00(Zoom 線上會議)。\n" +
+    "聯絡資料僅供分會接待人員安排參訪，請勿填寫他人未同意提供的資訊。資料用途及刪除方式 " + SITE_BASE_URL + "privacy.html#visitor"
   );
 
   form.addTextItem()
@@ -231,7 +233,7 @@ function oneLine_(s, max) {
 function visitorMailText_(a, when, sheetUrl) {
   var who = shortName_(a.name);
   var job = oneLine_(a.job, 80);
-  var subject = "【來賓報名】" + who + (job ? "(" + job + ")" : "");
+  var subject = "【來賓報名】有一筆新的參訪申請";
   var body =
     "有一位來賓在名錄網站報名參訪，請接待夥伴用 LINE 聯繫，確認場次與座位。\n\n" +
     "姓名：" + who + "\n" +
@@ -256,7 +258,7 @@ function onVisitorSubmit(e) {
   var to = visitorNotifyEmail_();
   var a = visitorAnswers_(e);
   if (!to) {
-    Logger.log("✗ 沒有收件人(VISITOR_NOTIFY_EMAIL / NOTIFY_EMAIL / ALERT_EMAIL 都沒設,也取不到腳本擁有者),這筆報名沒有寄通知：" + shortName_(a.name));
+    Logger.log("✗ 沒有收件人(VISITOR_NOTIFY_EMAIL / NOTIFY_EMAIL / ALERT_EMAIL 都沒設,也取不到腳本擁有者),這筆報名沒有寄通知。");
     return;
   }
   var when = "";
@@ -270,8 +272,7 @@ function onVisitorSubmit(e) {
   var mail = visitorMailText_(a, when, sheetUrl);
   var sent = sendMail_(to, mail.subject, mail.body);
   // 執行紀錄只放姓名、不放電話與 LINE:紀錄是另一個會被人看到的地方
-  Logger.log(sent ? "✉ 來賓報名通知已寄到 " + to + "：" + shortName_(a.name)
-                  : "✗ 來賓報名通知寄不出去：" + shortName_(a.name) + "(這筆資料仍在試算表裡)");
+  Logger.log(sent ? "✉ 來賓報名通知已寄出" : "✗ 來賓報名通知寄不出去，資料仍在試算表裡");
 }
 
 /* 裝上「表單送出」觸發器(先清掉同名舊的,不會累積),然後印狀態、寄測試信。 */
@@ -301,8 +302,7 @@ function visitorNotifyStatus_(sendTest) {
   Logger.log("實際收件人      :" + (to || "✗ 取不到 —— 請跑 setVisitorNotifyEmail(\"分會信箱\")"));
   if (needsReauth_()) {
     Logger.log("授權狀態        :🔴 需要重新授權 —— 授權完成前觸發器不會跑,報名不會寄信");
-    Logger.log("   👉 用瀏覽器打開這個網址完成授權(複製整行):" +
-      (reauthUrl_() || "(取不到授權網址 —— 到左側「觸發條件」頁,點觸發器的「⋮」→ 執行一次)"));
+    Logger.log("   請在 Apps Script 編輯器手動執行 authorizeDirectory，依 Google 畫面授權。");
     return;
   }
   Logger.log("授權狀態        :✅ 不需要重新授權");
@@ -460,9 +460,11 @@ function createNewMemberForm() {
   }
 
   var form = FormApp.create("雲榮鑽石分會・新夥伴資料填寫");
+  form.setPublishingSummary(false);
   form.setDescription(
     "歡迎加入雲榮鑽石分會!請填寫你的介紹資料,送出後會由你的產業小組組長確認並上架到分會名錄。\n" +
-    "填寫約 5 分鐘。有上傳照片的題目,Google 會要求你先登入 Google 帳號。"
+    "填寫約 5 分鐘。有上傳照片的題目,Google 會要求你先登入 Google 帳號。\n" +
+    "審核通過後，名錄介紹與照片可被搜尋、下載及轉傳。請先移除私人地址、電話或未授權的內容。資料用途及撤回方式 " + SITE_BASE_URL + "privacy.html#applicant"
   );
 
   form.addTextItem().setTitle(NEWMEMBER_Q.name).setRequired(true);
@@ -614,7 +616,7 @@ function alertEmail_() {
 function sendMail_(to, subject, body) {
   if (!to) return false;
   try { MailApp.sendEmail(to, subject, body); return true; }
-  catch (err) { Logger.log("⚠ 通知信寄不出去(不影響上面的結果):" + err); return false; }
+  catch (err) { Logger.log("⚠ 通知信寄不出去(不影響上面的結果):" + errText_(err)); return false; }
 }
 
 var MAIL_FOOTER_ = "\n\n———\n這封信由會員名錄的 Apps Script 自動寄出，內容不含照片與密碼。";
@@ -630,14 +632,14 @@ function shortName_(s) {
 function notifyIntakeFailure_(name, why, hint) {
   var who = shortName_(name);
   var to = alertEmail_();
-  var sent = sendMail_(to, "【會員名錄】新夥伴申請沒有進待認領區：" + who,
+  var sent = sendMail_(to, "【會員名錄】新夥伴申請沒有進待認領區",
     "有一筆新夥伴自填表單的申請沒有進到待認領區。\n\n" +
     "姓名：" + who + "\n" +
     "原因：" + why + "\n\n" +
     hint + "\n\n" +
     "表單回應與上傳的原始檔都完整保留在 Google 表單的回應試算表裡，修正後可以補送，不會遺失。" +
     MAIL_FOOTER_);
-  Logger.log(sent ? "   ✉ 已通知 " + to
+  Logger.log(sent ? "   ✉ 已寄出通知"
                   : "   ✉ 沒有寄出通知(沒設 ALERT_EMAIL,也取不到腳本擁有者信箱)");
 }
 
@@ -645,7 +647,7 @@ function notifyIntakeSuccess_(name, pending) {
   var to = String(PropertiesService.getScriptProperties().getProperty("NOTIFY_EMAIL") || "").trim();
   if (!to) return;                       // 選用功能,沒設就安靜略過
   var who = shortName_(name);
-  sendMail_(to, "【會員名錄】有新夥伴等待認領：" + who,
+  sendMail_(to, "【會員名錄】有新夥伴等待認領",
     "「" + who + "」的自填資料已經進到待認領區。\n" +
     "目前共 " + pending + " 筆等待認領。\n\n" +
     "請組長到編輯頁的「新夥伴待認領」區認領：\n" +
@@ -665,15 +667,9 @@ function needsReauth_() {
   } catch (err) { return false; }        // 取不到就別嚇人,下面的測試信照樣會驗到
 }
 
-/* 授權用的網址。
-   ★ 為什麼需要它:這支腳本把 MailApp / Session 的呼叫都包在 try/catch 裡(寄信失敗
-     絕不能連累申請送出),而「權限不足」正是以例外的形式出現 —— 於是它被一起吞掉,
-     函式順順跑完,編輯器也就**不會跳出同意畫面**。
-     結果是一個死結:檢查函式告訴你「要重新授權」,但你怎麼跑它都不會出現授權畫面。
-     把 Google 給的授權網址直接印出來,是唯一一定走得到的路。 */
-function reauthUrl_() {
-  try { return ScriptApp.getAuthorizationInfo(ScriptApp.AuthMode.FULL).getAuthorizationUrl() || ""; }
-  catch (err) { return ""; }
+// 僅供管理人手動執行。讓 Google 顯示必要的同意畫面，不把授權網址寫入執行紀錄。
+function authorizeDirectory() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
 }
 
 /* 設定失敗通知的收件人。用函式而不是叫人去「指令碼屬性」手動加一筆 ——
@@ -714,17 +710,11 @@ function checkNotifySetup() {
   catch (err) { Logger.log("今日可寄額度  :取不到(通常就是還沒授權)"); }
 
   if (needsReauth_()) {
-    var url = reauthUrl_();
     Logger.log("授權狀態      :🔴 需要重新授權");
     Logger.log("");
     Logger.log("   ⚠ 在授權完成之前,送出表單的觸發器不會執行,新夥伴申請與夥伴資料更新都會靜默失敗。");
     Logger.log("");
-    /* 一定要把網址印出來:直接按「執行」不會跳出同意畫面(見 reauthUrl_ 的說明),
-       只看到這段紅字卻找不到授權入口的話,人就卡在這裡了。 */
-    Logger.log("   👉 用瀏覽器打開這個網址完成授權(複製整行,含結尾):");
-    Logger.log("   " + (url || "(取不到授權網址 —— 改用編輯器左側「觸發條件」頁," +
-                               "點任一觸發器的「⋮」→ 執行一次,那裡會強制跳出同意畫面)"));
-    Logger.log("");
+    Logger.log("   請在 Apps Script 編輯器手動執行 authorizeDirectory，依 Google 畫面授權。");
     Logger.log("   同意之後回來再跑一次 checkNotifySetup,這段紅字消失就代表好了。");
     return;                     // 還沒授權就別往下試寄信 —— 一定失敗,徒增困惑
   }
@@ -739,6 +729,38 @@ function checkNotifySetup() {
   Logger.log(ok ? "測試信        :✅ 已寄到 " + effective : "測試信        :✗ 寄不出去(見上方錯誤)");
 }
 
+function secureRelay_(relay) {
+  // 部署屬性只能指向 HTTPS 服務，不接受帳密、查詢字串或重新導向。
+  return /^https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9_/-]+)?$/i.test(relay || "");
+}
+
+function canAcceptPrivately_(relay) {
+  if (!secureRelay_(relay)) return false;
+  var ping = pingRelay_(relay);
+  return !!(ping && ping.status === 200 && ping.out && ping.out.ok === true &&
+    ping.out.caps && ping.out.caps.privatePending === true);
+}
+
+// 新夥伴表單與更新表單各自計算。只留最近一小時的送件時間，不記姓名、回覆或位置。
+var INTAKE_PER_HOUR = 60;
+function reserveIntake_() {
+  var lock, held = false;
+  try {
+    lock = LockService.getScriptLock();
+    held = lock.tryLock(5000);
+    if (!held) return false;
+    var props = PropertiesService.getScriptProperties(), key = "INTAKE_WINDOW";
+    var now = Date.now(), rows = JSON.parse(props.getProperty(key) || "[]");
+    if (!Array.isArray(rows)) return false;
+    rows = rows.filter(function (v) { return typeof v === "number" && v > now - 3600000 && v <= now; });
+    if (rows.length >= INTAKE_PER_HOUR) return false;
+    rows.push(now);
+    props.setProperty(key, JSON.stringify(rows));
+    return true;
+  } catch (err) { return false; }
+  finally { if (held) { try { lock.releaseLock(); } catch (ignore) {} } }
+}
+
 function onNewMemberSubmit(e) {
   var props = PropertiesService.getScriptProperties();
   var relay = String(props.getProperty("RELAY_URL") || "").replace(/\/+$/, "");
@@ -750,6 +772,17 @@ function onNewMemberSubmit(e) {
     return;
   }
 
+  if (!reserveIntake_()) {
+    Logger.log("申請太密集或無法核對數量，暫不轉送。請核對表單回應。");
+    if (mailOnce_("intake-window", 3600000)) notifyIntakeFailure_("(未傳送)", "申請轉送暫停",
+      "最近一小時已達轉送上限，或計數服務異常。原始回覆保留在 Google 表單，請核對這段時間的申請再補送。");
+    return;
+  }
+  if (!canAcceptPrivately_(relay)) {
+    Logger.log("未確認私有待認領功能，這筆僅保留在原表單，未傳送內容。");
+    notifyIntakeFailure_("(未傳送)", "未確認私有待認領功能", "確認 Worker 已部署並已接上私有 R2，再從原表單補送。");
+    return;
+  }
   var byTitle = {};
   var items = e.response.getItemResponses();
   for (var i = 0; i < items.length; i++) {
@@ -807,7 +840,7 @@ function onNewMemberSubmit(e) {
              "、商品 " + applicant.products.filter(String).length + "/" + prodIds.length + " 張");
 
   if (photoFails.length) {
-    Logger.log("✗ 這一筆【沒有】送出:" + applicant.name +
+    Logger.log("✗ 這一筆【沒有】送出" +
                " —— 有上傳照片但轉檔失敗(" + photoFails.join("、") + ")。" +
                "\n   常見原因:Drive 還沒產出縮圖(稍後重試即可)、原檔超過上限、或不是圖片格式。" +
                "\n   表單回應與原始檔都完整保留,修正後可請網管補送 —— 不會遺失。");
@@ -821,11 +854,11 @@ function onNewMemberSubmit(e) {
     res = UrlFetchApp.fetch(relay + "/intake", {
       method: "post",
       contentType: "application/json",
-      payload: JSON.stringify({ secret: secret, applicant: applicant }),
+      payload: JSON.stringify({ secret: secret, applicant: applicant }), followRedirects: false,
       muteHttpExceptions: true,
     });
   } catch (err) {
-    Logger.log("✗ 連不到發布服務:" + err + "(回應仍在試算表裡,可請網管手動處理)");
+    Logger.log("✗ 連不到發布服務:" + errText_(err) + "(回應仍在試算表裡,可請網管手動處理)");
     notifyIntakeFailure_(applicant.name, "連不到發布服務(Cloudflare Worker)",
       "請確認 Worker 還在線上、RELAY_URL 沒有打錯。網路只是暫時抖動的話,補送一次即可。");
     return;
@@ -839,18 +872,17 @@ function onNewMemberSubmit(e) {
   try { out = JSON.parse(body); } catch (err2) { out = null; }
 
   if (code === 200 && out && out.ok === true) {
-    Logger.log("✅ 已送進待認領區:" + applicant.name +
-               "(pid " + out.pid + "、照片 " + (out.photos || 0) + " 張、目前共 " + out.pending + " 筆)");
-    /* Worker 回報的警告:記下是哪一位、哪一個欄位、什麼原因,但**不記照片內容**。 */
+    Logger.log("✅ 已送進待認領區，照片 " + Number(out.photos || 0) + " 張，待認領共 " + Number(out.pending) + " 筆");
+    /* 執行紀錄只顯示處理狀態，細節到有權限的後台查看。 */
     if (out.warnings && out.warnings.length) {
       for (var wi = 0; wi < out.warnings.length; wi++) {
-        Logger.log("   ⚠ " + out.pid + " 欄位 " + out.warnings[wi].field + ":" + out.warnings[wi].reason);
+        Logger.log("   ⚠ 照片欄位需要確認");
       }
     }
     notifyIntakeSuccess_(applicant.name, out.pending);
   } else {
-    var why = out && out.error ? out.error : ("HTTP " + code);
-    var where = out && out.field ? "(欄位 " + out.field + ")" : "";
+    var why = out && /^[a-z0-9_]{1,48}$/.test(out.error || "") ? out.error : ("HTTP " + code);
+    var where = out && /^[a-z_]+(?:\[\d\])?$/.test(out.field || "") ? "(欄位 " + out.field + ")" : "";
     var hint =
       why === "pending_image_store_unavailable" ? "Worker 還沒接上待認領照片的儲存空間(R2),請先完成設定再重送。" :
       why === "pending_image_too_large"         ? "照片超過單張上限,請用較小的圖或降低表單上傳解析度。" :
@@ -858,10 +890,11 @@ function onNewMemberSubmit(e) {
       why === "pending_full"                    ? "待認領區已滿,請組長先認領或刪除幾筆再重送。" :
       why === "pending_entry_too_large"         ? "文字欄位太長,請縮短後重送。" :
       "請把這行紀錄提供給網管。";
-    Logger.log("✗ 這一筆【沒有】進待認領區:" + applicant.name + " —— " + why + where +
+    Logger.log("✗ 這一筆【沒有】進待認領區 —— " + why + where +
                "\n   " + hint +
                "\n   回應仍完整留在試算表裡,修正後可請網管手動補送(不會遺失)。");
     notifyIntakeFailure_(applicant.name, why + where, hint);
+    return;
   }
 
   /* 照片歸檔(選用,見 setPhotoArchiveFolder)。
@@ -874,7 +907,7 @@ function onNewMemberSubmit(e) {
       { ids: products.slice(0, 5), label: "商品照" },
     ]);
   } catch (err) {
-    Logger.log("⚠ 照片歸檔略過(不影響上面的申請):" + err);
+    Logger.log("⚠ 照片歸檔略過(不影響上面的申請):" + errText_(err));
   }
 }
 
@@ -915,7 +948,7 @@ function driveImageDataUrl_(fileId, maxWidth, label) {
     if (out2) { Logger.log("· " + tag + ":改用原檔(拿不到縮圖)"); return out2; }
     Logger.log("⚠ " + tag + ":原檔超過上限(190KB)又沒有縮圖 —— 這一筆申請不會送出,請改用較小的圖重新上傳");
   } catch (err2) {
-    Logger.log("⚠ " + tag + ":讀不到檔案(縮圖最後回 HTTP " + state.code + ")" + err2 +
+    Logger.log("⚠ " + tag + ":讀不到檔案(縮圖最後回 HTTP " + state.code + ")" + errText_(err2) +
                (state.note ? "\n   " + state.note : "") +
                "\n   多半是這個腳本還沒拿到 Drive 權限 —— 手動執行一次 checkPhotoAccess 重新授權。");
   }
@@ -938,7 +971,7 @@ function thumbBlob_(fileId, width, state) {
     if (state.code === 200) {
       var link = "";
       try { link = String(JSON.parse(meta.getContentText()).thumbnailLink || ""); }
-      catch (e) { state.note = "thumbnailLink 解不開:" + e; }
+      catch (e) { state.note = "縮圖資訊格式無法辨識"; }
       if (link) {
         // 結尾的 =s220 之類是尺寸參數,換成我們要的寬度。只有在最後一個「/」之後
         // 出現的「=」才是尺寸,不然會把網址本身切壞。
@@ -949,7 +982,7 @@ function thumbBlob_(fileId, width, state) {
         state.code = img.getResponseCode();
       }
     }
-  } catch (err) { state.note = String(err); }
+  } catch (err) { state.note = errText_(err); }
 
   try {
     var res = UrlFetchApp.fetch(
@@ -957,7 +990,7 @@ function thumbBlob_(fileId, width, state) {
       { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
     if (res.getResponseCode() === 200) return res.getBlob();
     state.code = res.getResponseCode();
-  } catch (err2) { state.note = String(err2); }
+  } catch (err2) { state.note = errText_(err2); }
 
   return null;
 }
@@ -1067,13 +1100,13 @@ function checkNewMemberSetup() {
   Logger.log("送出觸發器    :" + (n ? n + " 個" : "✗ 沒有 —— 請跑 setupNewMemberTrigger"));
 
   var fromProp = props.getProperty("PHOTO_ARCHIVE_FOLDER_ID");
-  var archiveId = fromProp || PHOTO_ARCHIVE_FOLDER_ID_DEFAULT;
-  var source = fromProp ? "指令碼屬性" : "程式碼預設值";
+  var archiveId = fromProp;
+  var source = "指令碼屬性";
   if (!archiveId) {
-    Logger.log("照片歸檔      :未啟用(要開就跑 setPhotoArchiveFolder(\"資料夾網址\"),或填 PHOTO_ARCHIVE_FOLDER_ID_DEFAULT)");
+    Logger.log("照片歸檔      :未啟用(要開就跑 setPhotoArchiveFolder(\"資料夾網址\"))");
   } else {
     try {
-      var af = DriveApp.getFolderById(archiveId);
+      var af = requirePrivateDrive_(DriveApp.getFolderById(archiveId));
       Logger.log("照片歸檔      :✅ " + af.getName() + "/新夥伴照片/(來源:" + source + ")");
       Logger.log("                " + af.getUrl());
       Logger.log("                ⚠ 照片會繼承這個資料夾的共用設定,請確認它不是「知道連結的任何人」");
@@ -1105,21 +1138,24 @@ function checkNewMemberSetup() {
     Logger.log("   自己的失敗通知信完全發不出去(觸發器根本沒跑到那一行);");
     Logger.log("   Google 只會寄每日的「Summary of failures」彙總,很容易被當成雜訊略過。");
     Logger.log("   ⚠ 直接按「執行」不會跳出同意畫面(權限錯誤被 try/catch 吞掉了),");
-    Logger.log("     請跑 checkNotifySetup,它會印出可以直接打開的授權網址。");
+    Logger.log("     請在 Apps Script 編輯器手動執行 authorizeDirectory。");
   } else {
     Logger.log("授權狀態      :✅ 不需要重新授權");
   }
 
-  if (!relay || !secret) return;
+  if (!secret || !canAcceptPrivately_(relay)) {
+    Logger.log("無法確認私有待認領功能。請確認設定與部署版本，不會送出測試申請。");
+    return;
+  }
   // 故意送一份不完整的申請:secret 對的話會回 bad_applicant,代表這條路是通的
   var res = UrlFetchApp.fetch(relay + "/intake", {
     method: "post", contentType: "application/json",
-    payload: JSON.stringify({ secret: secret, applicant: {} }), muteHttpExceptions: true });
+    payload: JSON.stringify({ secret: secret, applicant: {} }), followRedirects: false, muteHttpExceptions: true });
   var body = res.getContentText();
   if (body.indexOf("bad_applicant") >= 0)      Logger.log("連線與密碼    :✅ 正常(回 bad_applicant 是預期的,因為刻意送空白)");
   else if (body.indexOf("bad_secret") >= 0)    Logger.log("連線與密碼    :✗ INTAKE_SECRET 與 Cloudflare 上的不一樣");
   else if (body.indexOf("intake_disabled") >= 0) Logger.log("連線與密碼    :✗ Cloudflare 上還沒設 INTAKE_SECRET");
-  else Logger.log("連線與密碼    :? HTTP " + res.getResponseCode() + " " + body);
+  else Logger.log("連線與密碼    :? HTTP " + res.getResponseCode());
 }
 
 /* ══ 照片自動歸檔 ══════════════════════════════════════════════════════
@@ -1153,33 +1189,62 @@ function setPhotoArchiveFolder(folderIdOrUrl) {
   if (!m) throw new Error('看不出資料夾 ID。請貼資料夾網址(像 https://drive.google.com/drive/folders/xxxx)或只貼 ID,你給的是:' + raw);
   var id = m[1];
   var folder = DriveApp.getFolderById(id);  // 找不到或沒權限會在這裡拋錯,訊息比自己寫的清楚
-  var probe = childFolder_(folder, "新夥伴照片");   // 建得出子資料夾 = 真的有寫入權
+  requirePrivateDrive_(folder);
+  requirePrivateDrive_(childFolder_(folder, "新夥伴照片"));   // 建得出子資料夾 = 真的有寫入權
   PropertiesService.getScriptProperties().setProperty("PHOTO_ARCHIVE_FOLDER_ID", id);
-  Logger.log("✅ 照片歸檔資料夾已設定:" + folder.getName());
-  Logger.log("   照片會放進:" + folder.getName() + "/" + probe.getName() + "/<姓名>_<日期>/");
-  Logger.log("   " + folder.getUrl());
-  Logger.log("提醒:照片會繼承這個資料夾的分享設定,請確認它分享給的是你想給的人。");
+  Logger.log("✅ 已設定限制共用的照片歸檔資料夾，請另外確認指定成員與群組權限。");
 }
 
-/* 預設的歸檔資料夾。填了就不必再執行 setPhotoArchiveFolder ——
-   貼上這份程式碼、掛好觸發器,照片就會自動歸檔。留空字串則代表不啟用。
+// 僅使用指令碼屬性。拒絕公開、知道連結或整個網域皆可存取的歸檔位置。
+function requirePrivateDrive_(item) {
+  if (!item || item.getSharingAccess() !== DriveApp.Access.PRIVATE) throw new Error("請檢查 Drive 限制共用設定。");
+  return item;
+}
 
-   ⚠ 這個 repo 是公開的,任何人都讀得到下面這串 ID。
-      ID 本身不是密碼,能不能打開**完全取決於這個資料夾的「共用」設定**:
-        設成「限制」+ 逐一加人  → 拿到 ID 也打不開,安全。
-        設成「知道連結的任何人」→ 等於把裡面的來賓電話、LINE ID 公開給所有讀得到
-                                  這個 repo 的人,而且若權限是「編輯者」還能被刪檔。
-      所以填在這裡的前提是:那個資料夾的共用設定必須是「限制」。 */
-var PHOTO_ARCHIVE_FOLDER_ID_DEFAULT = "1wDCAN41GguTkRKN-6PKHxWjjXhZigZBt";
+// 由檔案擁有者手動執行。只檢查設定，不列印識別碼、網址、帳號、檔名或回覆。
+function checkDirectoryPrivacy() {
+  var props = PropertiesService.getScriptProperties();
+  var result = { checked: 0, review: 0, unknown: 0 };
+  function report(label, ok) {
+    if (ok == null) result.unknown++;
+    else { result.checked++; if (!ok) result.review++; }
+    Logger.log(label + "　" + (ok == null ? "無法確認，請檢查綁定和存取權" : ok ? "符合" : "請優先檢查"));
+  }
+  function inspect(label, get) {
+    try { report(label, get() === true); }
+    catch (err) { report(label, null); }
+  }
+  [["VISITOR", "來賓"], ["MEMBER", "新夥伴"], ["UPDATE", "夥伴更新"]].forEach(function (pair) {
+    var key = pair[0], label = pair[1], form = null;
+    try {
+      var url = props.getProperty(key + "_FORM_EDIT_URL");
+      if (url) form = FormApp.openByUrl(url);
+    } catch (err) { /* 權限不足仍繼續其他檢查。 */ }
+    inspect(label + "表單關閉回覆摘要", function () { return form.isPublishingSummary() === false; });
+    inspect(label + "回覆試算表限制共用", function () {
+      return DriveApp.getFileById(form.getDestinationId()).getSharingAccess() === DriveApp.Access.PRIVATE;
+    });
+  });
+  var archive = props.getProperty("PHOTO_ARCHIVE_FOLDER_ID");
+  if (archive) {
+    inspect("照片歸檔資料夾限制共用", function () {
+      return DriveApp.getFolderById(archive).getSharingAccess() === DriveApp.Access.PRIVATE;
+    });
+  } else Logger.log("未設定額外的照片歸檔，仍須檢查表單上傳資料夾。");
+  var roster = props.getProperty("ROSTER_SHEET_ID");
+  if (roster) inspect("名冊鏡像限制共用", function () {
+    return DriveApp.getFileById(roster).getSharingAccess() === DriveApp.Access.PRIVATE;
+  });
+  else report("名冊鏡像（選填 ROSTER_SHEET_ID）", null);
+  Logger.log("請另外核對指定共用者、群組、表單編輯者、原始上傳資料夾、個別檔案和「發布到網路」。");
+  return result;
+}
 
-/* 取得歸檔資料夾;沒設定或拿不到就回 null(呼叫端會安靜跳過歸檔)。
-   指令碼屬性優先於上面的預設值 —— 換帳號或臨時改目的地時,不必動程式碼。 */
 function photoArchiveFolder_() {
-  var id = PropertiesService.getScriptProperties().getProperty("PHOTO_ARCHIVE_FOLDER_ID")
-        || PHOTO_ARCHIVE_FOLDER_ID_DEFAULT;
+  var id = PropertiesService.getScriptProperties().getProperty("PHOTO_ARCHIVE_FOLDER_ID");
   if (!id) return null;
-  try { return DriveApp.getFolderById(id); }
-  catch (err) { Logger.log("⚠ 照片歸檔資料夾打不開(" + err + "),這次跳過歸檔"); return null; }
+  try { return requirePrivateDrive_(DriveApp.getFolderById(id)); }
+  catch (err) { Logger.log("⚠ 照片歸檔資料夾打不開(" + errText_(err) + "),這次跳過歸檔"); return null; }
 }
 
 /* 找同名子資料夾,沒有才建 —— 每次送出都會呼叫,不能每次都長一個新的出來 */
@@ -1210,14 +1275,15 @@ function archiveSubmissionPhotos_(name, groups) {
   if (!root) return;                       // 沒設定 = 沒開這個功能
   var person = safeFileName_(name);
   var stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyyMMdd");
-  var dest = childFolder_(childFolder_(root, "新夥伴照片"), person + "_" + stamp);
+  var box = requirePrivateDrive_(childFolder_(root, "新夥伴照片"));
+  var dest = requirePrivateDrive_(childFolder_(box, person + "_" + stamp));
 
   var moved = 0, failed = 0;
   for (var g = 0; g < groups.length; g++) {
     var ids = groups[g].ids || [], label = groups[g].label;
     for (var i = 0; i < ids.length; i++) {
       try {
-        var file = DriveApp.getFileById(ids[i]);
+        var file = requirePrivateDrive_(DriveApp.getFileById(ids[i]));
         var ext = String(file.getName()).match(/\.[A-Za-z0-9]{1,5}$/);
         file.setName(person + "_" + label + (ids.length > 1 ? (i + 1) : "") + (ext ? ext[0] : ""));
         /* moveTo 是現行做法;萬一這個環境的 DriveApp 沒有(舊版執行階段),
@@ -1232,11 +1298,10 @@ function archiveSubmissionPhotos_(name, groups) {
           }
         }
         moved++;
-      } catch (err) { failed++; Logger.log("⚠ " + label + " 歸檔失敗:" + err); }
+      } catch (err) { failed++; Logger.log("⚠ " + label + " 歸檔失敗:" + errText_(err)); }
     }
   }
-  Logger.log("📁 照片已歸檔 " + moved + " 張" + (failed ? "(失敗 " + failed + " 張)" : "") +
-             " → " + root.getName() + "/新夥伴照片/" + dest.getName());
+  Logger.log("📁 照片已歸檔 " + moved + " 張" + (failed ? "(失敗 " + failed + " 張)" : ""));
 }
 
 /* ══ 每月清理:把「已經推上 GitHub」的照片從 Drive 移掉 ═══════════════════════
@@ -1345,17 +1410,19 @@ function publishedNamesWithPhoto_() {
 }
 
 /* 待認領區的姓名。回 null 代表讀不到 —— 呼叫端會整批不刪。 */
-function pendingNames_() {
-  var r = fetchSite_("data/_pending.json");
-  if (r.code === 404) { Logger.log("待認領區:沒有這個檔(等於空的)"); return {}; }
-  if (r.code !== 200) { Logger.log("✗ 讀不到待認領區(HTTP " + r.code + ")"); return null; }
-  var arr;
-  try { arr = JSON.parse(r.text); } catch (err) { Logger.log("✗ 待認領區解析失敗:" + err); return null; }
-  if (Object.prototype.toString.call(arr) !== "[object Array]") { Logger.log("✗ 待認領區格式看不懂"); return null; }
-  var map = {};
-  for (var i = 0; i < arr.length; i++) map[normName_(arr[i] && arr[i].name)] = true;
-  Logger.log("待認領區:" + arr.length + " 筆");
-  return map;
+function pendingQueueEmpty_() {
+  var props = PropertiesService.getScriptProperties();
+  var relay = String(props.getProperty("RELAY_URL") || "").replace(/\/+$/, "");
+  var secret = props.getProperty("INTAKE_SECRET");
+  if (!secret || !canAcceptPrivately_(relay)) return false;
+  try {
+    // 直接向發布服務確認，不能使用可能尚未同步的公開網站或靠姓名猜測。
+    var r = parseRelayResponse_(UrlFetchApp.fetch(relay + "/intake", {
+      method: "post", contentType: "application/json", followRedirects: false, muteHttpExceptions: true,
+      payload: JSON.stringify({ secret: secret, checkQueueOnly: true })
+    }));
+    return !!(r.status === 200 && r.out && r.out.ok === true && r.out.queueEmpty === true);
+  } catch (err) { return false; }
 }
 
 function photoCleanup_(dryRun) {
@@ -1363,14 +1430,13 @@ function photoCleanup_(dryRun) {
   if (!root) { Logger.log("沒有設定照片歸檔資料夾,沒東西可清"); return; }
   var it = root.getFoldersByName("新夥伴照片");
   if (!it.hasNext()) { Logger.log("還沒有「新夥伴照片」資料夾,沒東西可清"); return; }
-  var box = it.next();
+  var box = requirePrivateDrive_(it.next());
 
   /* 先把兩份線上資料都拿到手再動任何東西。任一份拿不到就整批放棄 ——
      「查不到」不等於「可以刪」,這是這支程式最重要的一條。 */
   var published = publishedNamesWithPhoto_();
-  var pending = pendingNames_();
-  if (!published || !pending) {
-    Logger.log("⚠ 線上資料查不到,這次一個都不刪(寧可沒清到,也不要誤刪)");
+  if (!published || !pendingQueueEmpty_()) {
+    Logger.log("⚠ 還有待認領申請，或無法確認目前狀態。這次不清理任何照片。");
     return;
   }
 
@@ -1384,12 +1450,11 @@ function photoCleanup_(dryRun) {
 
     var why = "";
     if (ageDays < CLEANUP_MIN_AGE_DAYS) why = "才 " + ageDays + " 天,未滿 " + CLEANUP_MIN_AGE_DAYS + " 天";
-    else if (pending[person]) why = "還在待認領區,尚未認領";
     else if (!published[person]) why = "名錄上查不到他的照片(還沒發布?被刪了?)";
 
-    if (why) { keep++; Logger.log("  保留 " + fname + " —— " + why); continue; }
-    if (dryRun) Logger.log("  [試算] 會刪 " + fname + "(" + ageDays + " 天前,照片已在名錄上)");
-    else { f.setTrashed(true); Logger.log("  已移到垃圾桶 " + fname + "(" + ageDays + " 天前)"); }
+    if (why) { keep++; Logger.log("  保留一份歸檔 —— " + why); continue; }
+    if (dryRun) Logger.log("  [試算] 會刪一份歸檔(" + ageDays + " 天前,照片已在名錄上)");
+    else { f.setTrashed(true); Logger.log("  已移到垃圾桶一份歸檔(" + ageDays + " 天前)"); }
     del++;
   }
   Logger.log(dryRun
@@ -1401,6 +1466,7 @@ function photoCleanup_(dryRun) {
    與來賓表單無關,需要唯讀名冊時才跑。 */
 function createRosterSheet() {
   var ss = SpreadsheetApp.create("會員名錄・名冊鏡像");
+  PropertiesService.getScriptProperties().setProperty("ROSTER_SHEET_ID", ss.getId());
   var sheet = ss.getSheets()[0];
   sheet.setName("名冊(自動同步)");
   sheet.getRange("A1").setFormula('=IMPORTDATA("https://ivanzhong085.github.io/member-directory/roster.csv")');
@@ -1532,7 +1598,8 @@ var UPDATE_ERRORS_ = {
 
 /* 例外訊息壓成一行、截短。只用在執行紀錄,訊息本身不含 secret(secret 只放在 payload 裡)。 */
 function errText_(err) {
-  return oneLine_(err && err.message ? err.message : String(err), 200);
+  // 例外訊息可能含 Drive 網址、檔名或表單內容。記錄類型即可。
+  return err && /^(?:TypeError|RangeError|SyntaxError|ReferenceError)$/.test(err.name) ? err.name : "服務或權限異常";
 }
 function isArr_(a) { return Object.prototype.toString.call(a) === "[object Array]"; }
 function hasOwn_(o, k) { return o != null && Object.prototype.hasOwnProperty.call(o, k); }
@@ -1758,7 +1825,7 @@ function notifyUpdateFailure_(o) {
     var sent = sendMail_(to, "【會員名錄】夥伴資料更新表單出問題了：" + code,
       body + "\n\n同一個錯誤 1 小時內只會寄一封；這段時間其他送件可能也失敗了，修好後執行 resendFailedMemberUpdates() 會一次補送。" +
       MAIL_FOOTER_);
-    Logger.log(sent ? "   ✉ 已通知 " + to : "   ✉ 沒有寄出通知(沒設 ALERT_EMAIL,也取不到腳本擁有者信箱)");
+    Logger.log(sent ? "   ✉ 已寄出通知" : "   ✉ 沒有寄出通知(沒設 ALERT_EMAIL,也取不到腳本擁有者信箱)");
     return sent;
   }
   if (lowMailQuota_()) { Logger.log("   ⚠ 今天剩下的寄信額度不到 " + UPDATE_MAIL_MIN_QUOTA + " 封,這封送件類通知略過(額度留給系統類通知)"); return false; }
@@ -1766,8 +1833,8 @@ function notifyUpdateFailure_(o) {
   var gap = code === "updates_full" ? 6 * 3600 * 1000 : 24 * 3600 * 1000;
   if (!mailOnce_(key, gap)) { Logger.log("   (這位夥伴的同一個錯誤已經通知過,這次不另外寄信)"); return false; }
   var to2 = notifyOrAlert_();
-  var sent2 = sendMail_(to2, "【會員名錄】夥伴資料更新沒有送進後台：" + (who || "(選項格式不對)"), body + MAIL_FOOTER_);
-  Logger.log(sent2 ? "   ✉ 已通知 " + to2 : "   ✉ 沒有寄出通知(沒有收件人)");
+  var sent2 = sendMail_(to2, "【會員名錄】夥伴資料更新沒有送進後台", body + MAIL_FOOTER_);
+  Logger.log(sent2 ? "   ✉ 已寄出通知" : "   ✉ 沒有寄出通知(沒有收件人)");
   return sent2;
 }
 
@@ -1792,7 +1859,7 @@ function notifyUpdateSuccess_(label, out) {
   var open = Math.max(1, Math.floor(Number(out && out.open) || 1));
   var oldest = Date.parse(out && out.oldestAt);
   var days = isFinite(oldest) ? Math.max(0, Math.floor((now - oldest) / 86400000)) : 0;
-  return sendMail_(to, "【會員名錄】有夥伴送來資料更新：" + who,
+  return sendMail_(to, "【會員名錄】有夥伴送來資料更新",
     who + " 送來了名錄資料更新，等組長審核。\n" +
     "目前共 " + open + " 筆待審核（最久的已等 " + days + " 天）。\n\n" +
     "請組長到後台「夥伴資料更新（待審核）」區確認後套用：\n" +
@@ -2016,9 +2083,9 @@ function syncMemberUpdateNames() {
 
 function notifySyncDupes_(dupes) {
   var names = dupes.map(safeLabel_).join("、");
-  Logger.log("⚠ 名錄裡同一組有同名的夥伴,選單只列第一位:" + names);
+  Logger.log("⚠ 名錄裡同一組有同名的夥伴，選單只列第一位");
   if (!mailOnce_("sync-dupe", 24 * 3600 * 1000)) return;
-  sendMail_(alertEmail_(), "【會員名錄】名錄裡同一組有同名的夥伴：" + names,
+  sendMail_(alertEmail_(), "【會員名錄】名錄裡同一組有同名的夥伴", names + "\n" +
     "更新表單的選單只能列一個，另一位夥伴送不出更新。請組長在後台把其中一位的姓名加註區別（例如加上公司簡稱）。" + MAIL_FOOTER_);
 }
 
@@ -2060,6 +2127,7 @@ function memberUpdateDescription_(newMemberUrl) {
     "・送出後由你的產業小組組長確認，確認後才會出現在名錄上。照片也一樣，組長確認後才會換上。\n" +
     "・需要登入 Google 帳號才能送出（因為可以上傳照片）。從 LINE 點開時會自動改用手機的瀏覽器開啟，用你平常的 Google 帳號登入就好。約 3 分鐘。\n" +
     "・要換形象照、補名片或商品照片（最多 5 張）：在最下面的「" + UPDATE_Q.secPhoto + "」上傳；不換就空著。\n" +
+    "・公開資料可被搜尋及下載，請先核對名片、照片與文字。資料用途及撤回方式 " + SITE_BASE_URL + "privacy.html#applicant\n" +
     (newMemberUrl ? "・還沒上架名錄的新夥伴，請改填新夥伴表單：" + newMemberUrl
                   : "・還沒上架名錄的新夥伴，請跟你的組長索取新夥伴表單。");
 }
@@ -2139,9 +2207,10 @@ function logMemberUpdatePhotoSteps_(editUrl) {
    用 UrlFetch 預設的 GET 的話,永遠會判成「Worker 太舊」,網管會被引導去重新部署一個沒問題的 Worker。
    連不到回 null。 */
 function pingRelay_(relay) {
+  if (!secureRelay_(relay)) return null;
   try {
     return parseRelayResponse_(UrlFetchApp.fetch(relay + "/ping", {
-      method: "post", contentType: "application/json", payload: "{}", muteHttpExceptions: true }));
+      method: "post", contentType: "application/json", payload: "{}", followRedirects: false, muteHttpExceptions: true }));
   } catch (err) { return null; }
 }
 
@@ -2390,7 +2459,7 @@ function memberUpdateSubmit_(e, rid) {
   var label = String(e.labelOverride ? e.labelOverride : (a.picked == null ? "" : a.picked)).trim();
   var parsed = splitUpdateLabel_(label);
   if (!parsed) {
-    Logger.log("✗ 名字選項的格式不對:" + safeLabel_(label) + "(回應 ID " + rid + ")");
+    Logger.log( "✗ 名字選項的格式不對(回應 ID " + rid + ")");
     failedPut_(rid, "bad_label");
     notifyUpdateFailure_({ code: "bad_label", rid: rid, label: label });
     return { code: "bad_label", rid: rid };
@@ -2411,7 +2480,7 @@ function memberUpdateSubmit_(e, rid) {
   var photoIds = memberUpdatePhotoIds_(a.files);
   var nPhotos = photoIds.image.length + photoIds.card.length + photoIds.products.length;
   if (!any && !note.trim() && !nPhotos) {
-    Logger.log("・" + safeLabel_(label) + " 什麼都沒填，不送出(回應 ID " + rid + ")");
+    Logger.log("・這筆什麼都沒填，不送出(回應 ID " + rid + ")");
     failedRemove_(rid);
     return { code: "empty", rid: rid };
   }
@@ -2423,7 +2492,7 @@ function memberUpdateSubmit_(e, rid) {
   if (idx && hasOwn_(idx, key) && isArr_(idx[key]) && idx[key].length === 1) {
     var cur = String(idx[key][0] || "");
     if (/^[A-Za-z0-9]{1,8}$/.test(cur) && cur !== code) {
-      Logger.log("・" + safeLabel_(label) + " 目前在 " + cur + " 組,改送到 " + cur + "(回應 ID " + rid + ")");
+      Logger.log( "・目前在 " + cur + " 組,改送到 " + cur + "(回應 ID " + rid + ")");
       /* 用拆好的代號與姓名重組,不直接放原文:Worker 只收「代號・姓名」(/^[A-Za-z0-9]{1,8}・\S/),
          網管補送時打成「A1 ・王大銘」這種多了空白的寫法,原文會被 Worker 清成空字串,
          審核畫面就看不到「系統改送到別組」的警示。選單上的選項本來就是這樣組出來的,正常情況兩者相同。 */
@@ -2443,7 +2512,7 @@ function memberUpdateSubmit_(e, rid) {
        回應與原檔都還在表單與 Drive,修好(或等 Drive 產出縮圖)之後 resendFailedMemberUpdates 會補送。
      ★ 沒有照片就不放 photos 這個鍵:純文字的送件和以前一模一樣,Worker 的去重雜湊也不會變。 */
   if (nPhotos && relaySupportsPhotos_(relay) === false) {
-    Logger.log("✗ " + safeLabel_(sendLabel) + " 的更新【沒有】送出:Worker 還不收照片(回應 ID " + rid + ")" +
+    Logger.log("✗ 這筆更新【沒有】送出:Worker 還不收照片(回應 ID " + rid + ")" +
                "\n   請總管理員重新部署 publish-relay.js,之後執行 resendFailedMemberUpdates 補送。照片與文字都還在,不會遺失。");
     failedPut_(rid, "worker_no_photos");
     notifyUpdateFailure_({ code: "worker_no_photos", rid: rid, label: sendLabel, name: name });
@@ -2455,7 +2524,7 @@ function memberUpdateSubmit_(e, rid) {
                "(回應 ID " + rid + ")");
     var conv = memberUpdatePhotos_(photoIds);
     if (!conv.ok) {
-      Logger.log("✗ " + safeLabel_(sendLabel) + " 的更新【沒有】送出:照片轉檔失敗(" + conv.fails.join("、") + ";回應 ID " + rid + ")" +
+      Logger.log("✗ 這筆更新【沒有】送出:照片轉檔失敗(" + conv.fails.join("、") + ";回應 ID " + rid + ")" +
                  "\n   常見原因:Drive 還沒產出縮圖(稍後補送通常就好)、原檔太大、或傳的不是照片。表單回應與原檔都還在,不會遺失。");
       failedPut_(rid, "photo_convert_failed");
       notifyUpdateFailure_({ code: "photo_convert_failed", rid: rid, label: sendLabel, name: name });
@@ -2587,7 +2656,8 @@ function floodPause_(form, rid, count) {
    第二次還是連線例外就往外丟,由 onMemberUpdateSubmit 記成 script_error。 */
 function postMemberUpdate_(relay, payload) {
   var url = relay + "/member-update";
-  var opts = { method: "post", contentType: "application/json", payload: payload, muteHttpExceptions: true };
+  if (!secureRelay_(relay)) throw new Error("invalid_relay");
+  var opts = { method: "post", contentType: "application/json", payload: payload, followRedirects: false, muteHttpExceptions: true };
   var r = null;
   try { r = parseRelayResponse_(UrlFetchApp.fetch(url, opts)); }
   catch (err) { Logger.log("・連不到 Worker(" + errText_(err) + "),5 秒後重送一次"); }
@@ -2604,7 +2674,7 @@ function parseRelayResponse_(res) {
 
 /* Worker 的回應 → 清單、紀錄與通知。紀錄只放欄位鍵,不放內容。 */
 function memberUpdateResult_(rid, label, name, r) {
-  var out = r.out, who = safeLabel_(label);
+  var out = r.out, who = "表單";
   if (r.status === 200 && out && out.ok === true) {
     if (out.duplicate) {
       Logger.log("・" + who + ":同一筆已經在待審核(" + safeUid_(out.uid) + "),不重複建立");
@@ -2922,8 +2992,7 @@ function checkMemberUpdateForm() {
 
   if (needsReauth_()) {
     line("授權狀態      ", false, "🔴 需要重新授權 —— 授權完成前觸發器不會跑,夥伴的更新會全部靜默失敗");
-    Logger.log("   👉 用瀏覽器打開這個網址完成授權(複製整行):" +
-      (reauthUrl_() || "(取不到授權網址 —— 到左側「觸發條件」頁,點觸發器的「⋮」→ 執行一次)"));
+    Logger.log("   請在 Apps Script 編輯器手動執行 authorizeDirectory，依 Google 畫面授權。");
   } else line("授權狀態      ", true, "✅ 不需要重新授權");
 
   // Worker

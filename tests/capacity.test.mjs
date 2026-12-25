@@ -14,10 +14,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
-import { FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
+import { jpegFixture, privateRows, TEST_ACCOUNTS, FakeGitHub, FakeR2, loadWorker } from "./github-model.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs);
+const W = loadWorker(path.join(ROOT, "worker/publish-relay.js"), fs, ["checkDataFileBody"]);
 const SRC = fs.readFileSync(path.join(ROOT, "worker/publish-relay.js"), "utf8");
 const constOf = name => {
   const m = SRC.match(new RegExp("const\\s+" + name + "\\s*=\\s*([^;]+);"));
@@ -38,7 +38,7 @@ const baseFiles = () => ({
 const makeEnv = r2 => ({
   GH_OWNER:"O", GH_REPO:"R", GH_BRANCH:"main", GH_TOKEN:"t",
   ALLOWED_ORIGIN:"https://ivanzhong085.github.io",
-  SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
+  ADMIN_USERS:TEST_ACCOUNTS, SESSION_SECRET:"x".repeat(48), INTAKE_SECRET:"s3cret",
   RATE_LIMIT:{ get: async()=>null, put: async()=>{} },
   PENDING_IMAGES: r2,
 });
@@ -50,8 +50,8 @@ const pendOf = gh => JSON.parse(gh.files().get("data/_pending.json"));
    照片用很小的(容量與照片無關了),但張數給滿 7 張 —— photoRefs 也要算進 metadata。 */
 const 中 = n => "壹".repeat(n);
 const tinyPhoto = seed => {
-  const b = Buffer.alloc(64, 0); b.write(String(seed), 0);
-  return "data:image/jpeg;base64," + b.toString("base64");
+  const b = Buffer.alloc(64, 0); b.write(String(seed), 6);
+  return "data:image/jpeg;base64," + jpegFixture(b).toString("base64");
 };
 const worstCaseApplicant = seed => ({
   name: 中(80), title: 中(80), company: 中(120),
@@ -91,7 +91,7 @@ hr("② 最壞情境的單筆 metadata 大小");
   const env = makeEnv(new FakeR2());
   const r = await (await post(env, "/intake", { secret:"s3cret", applicant: worstCaseApplicant("w") })).json();
   chk("最壞情境的申請收得下", r.ok === true, JSON.stringify(r).slice(0, 60));
-  const entry = pendOf(gh)[0];
+  const entry = privateRows(gh,env.PENDING_IMAGES)[0];
   const bytes = Buffer.byteLength(JSON.stringify(entry, null, 2), "utf8");
   chk("★ 單筆最壞情境 < 單筆上限", bytes < MAX_PENDING_ENTRY_BYTES,
       `${bytes.toLocaleString()} bytes < ${MAX_PENDING_ENTRY_BYTES.toLocaleString()}`);
@@ -110,7 +110,7 @@ hr(`③ ★ 保證容量:${MAX_PENDING} 筆最壞情境申請`);
     const r = await (await post(env, "/intake", { secret:"s3cret", applicant: worstCaseApplicant("s" + i) })).json();
     if(r.ok) accepted++; else { blocked = r; break; }
   }
-  const list = pendOf(gh);
+  const list = privateRows(gh,env.PENDING_IMAGES);
   const fileBytes = Buffer.byteLength(gh.files().get("data/_pending.json"), "utf8");
 
   chk(`★ 恰好收下 ${MAX_PENDING} 筆(精確相等,不是「至少」)`, accepted === MAX_PENDING,
@@ -131,12 +131,12 @@ hr("④ ★ 滿載狀態下的認領(只進不出死鎖的反面驗證)");
   for(let i = 1; i <= MAX_PENDING; i++){
     await post(env, "/intake", { secret:"s3cret", applicant: worstCaseApplicant("f" + i) });
   }
-  const before = pendOf(gh);
+  const before = privateRows(gh,r2);
   chk("前置條件:已經滿載", before.length === MAX_PENDING);
   const full = await (await post(env, "/intake", { secret:"s3cret", applicant: worstCaseApplicant("x") })).json();
   chk("滿載時新申請被擋", full.error === "pending_full");
 
-  const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" });
+  const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" }, "fixture");
   const r = await (await post(env, "/claim", { session:sLeader, pid: before[0].pid })).json();
   chk("★ 滿載時仍然認領得動", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("待認領區少一筆", pendOf(gh).length === MAX_PENDING - 1);
@@ -146,9 +146,7 @@ hr("④ ★ 滿載狀態下的認領(只進不出死鎖的反面驗證)");
 }
 
 /* ══ 5 ══ ★ 單筆 metadata 超過上限 → 明確拒絕,既有資料逐 byte 不變。
-   /intake 那條路做不出超大的 entry(str() 會截斷每個欄位),但「發布」是另一條入口 ——
-   組長刪申請時會整份重寫 _pending.json。所以這道閘門必須真的透過 publish 端點驗一次,
-   而不是只在測試裡自己算一個數字。 */
+   一般發布整條路已封閉，另直接驗證內部格式檢查。 */
 hr("⑤ ★ 從 /publish 送入超過單筆上限的 entry");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
@@ -168,13 +166,13 @@ hr("⑤ ★ 從 /publish 送入超過單筆上限的 entry");
       entryBytes > MAX_PENDING_ENTRY_BYTES && Buffer.byteLength(text) < MAX_DATA_BYTES,
       `單筆 ${entryBytes.toLocaleString()} > ${MAX_PENDING_ENTRY_BYTES.toLocaleString()}`);
 
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const r = await (await post(env, "/publish", { session:sOwner,
     files:[{ path:"data/_pending.json", contentB64: Buffer.from(text).toString("base64") }],
     baseHashes:{ "data/_pending.json": beforeHash } })).json();
 
   chk("★ 被 pending_entry_too_large 擋下",
-      r.error === "bad_data_file" && r.reason === "pending_entry_too_large",
+      r.error === "private_pending_only" && W.checkDataFileBody("data/_pending.json", text) === "pending_entry_too_large",
       `${r.error} / ${r.reason}`);
   chk("★ 原有資料逐 byte 不變", gh.files().get("data/_pending.json") === before);
 }
@@ -184,7 +182,7 @@ hr("⑥ photoWarnings 的數量與形狀");
 {
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const env = makeEnv(new FakeR2());
-  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" });
+  const sOwner = await W.makeSession("x".repeat(48), { name:"owner", role:"owner", group:"" }, "fixture");
   const before = gh.files().get("data/_pending.json");
   const mk = warnings => JSON.stringify([{ pid:"p_w", at:"2026-01-01T00:00:00.000Z", name:"warn",
     title:"", company:"", services:[], targets:[], have:[], want:[], tagline:[],
@@ -193,7 +191,10 @@ hr("⑥ photoWarnings 的數量與形狀");
   const send = w => post(env, "/publish", { session:sOwner,
     files:[{ path:"data/_pending.json", contentB64: Buffer.from(mk(w)).toString("base64") }],
     baseHashes:{ "data/_pending.json": crypto.createHash("sha256").update(before).digest("hex") } })
-    .then(x => x.json());
+    .then(async x => {
+      const result = await x.json();
+      return result.error === "private_pending_only" ? {reason:W.checkDataFileBody("data/_pending.json", mk(w))} : {};
+    });
 
   const tooMany = await send(Array.from({length:20}, () => ({ field:"image", reason:"x" })));
   chk("★ 超過 7 筆 warning 被擋下", tooMany.reason === "too_many_photo_warnings", tooMany.reason);

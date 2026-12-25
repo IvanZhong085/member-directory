@@ -66,7 +66,7 @@ try {
   // 2. 首頁 + 夥伴內頁:各送一次 page_view,內頁用虛擬路徑且帶 member_id;存通訊錄送 save_contact
   {
     const { context, page, errors, external } = await fresh();
-    await page.goto(base + "/index.html");
+    await page.goto(base + "/index.html?q=PrivateTest");
     await page.waitForTimeout(300);
     assert.ok(external.some(u => u.startsWith("https://www.googletagmanager.com/gtag/js?id=G-TEST1234")), "要載入 gtag");
     const id = await firstMemberId(page);
@@ -78,6 +78,13 @@ try {
     assert.equal(pv[0].params.page_location, base + "/index.html");
     assert.equal(pv[1].params.page_location, base + "/member/" + id);
     assert.equal(pv[1].params.member_id, id);
+    const analytics = await page.evaluate(() => window.dataLayer.map(a => Array.from(a)));
+    const config = analytics.find(a => a[0] === "config")[2];
+    assert.ok(!JSON.stringify(analytics).includes("PrivateTest"));
+    assert.equal(config.page_location,base+"/index.html");
+    assert.equal(config.allow_ad_personalization_signals,false);
+    assert.ok(!pv[1].params.page_title.includes(await page.locator(".detail-name").innerText()));
+    assert.equal(pv[1].params.page_referrer,"");
     await page.click("#share-vcard").catch(() => {});
     const sc = (await events(page)).filter(e => e.name === "save_contact");
     assert.equal(sc.length, 1); assert.equal(sc[0].params.member_id, id);
@@ -86,7 +93,8 @@ try {
     await page.waitForTimeout(1800);
     const ev = await events(page);
     const sr = ev.filter(e => e.name === "view_search_results");
-    assert.equal(sr.length, 1); assert.equal(sr[0].params.search_term, "水電");
+    assert.equal(sr.length, 1); assert.equal(sr[0].params.search_term, undefined);
+    assert.ok(!JSON.stringify(ev).includes("水電"));
     assert.equal(ev.filter(e => e.name === "page_view").length, 2);
     assert.deepEqual(errors, []);
     await context.close(); passed++;
@@ -101,7 +109,8 @@ try {
     assert.equal((await events(page)).filter(e => e.name === "engaged_3min").length, 0, "170 秒還不能送");
     await page.clock.runFor(15000);
     assert.equal((await events(page)).filter(e => e.name === "engaged_3min").length, 1);
-    await page.goto(base + "/visitor.html");
+    await page.goto(base + "/visitor.html?q=PrivateTest");
+    assert.equal(await page.evaluate(()=>typeof window.gtag), "undefined");
     await page.clock.runFor(200000);
     assert.equal((await events(page)).filter(e => e.name === "engaged_3min").length, 0, "同一次造訪換頁後不再送");
     assert.deepEqual(errors, []);
@@ -114,7 +123,7 @@ try {
     await page.goto(base + "/index.html");
     const id = await firstMemberId(page);
     await page.route(base + "/m/" + id + ".html", r => r.fulfill({ contentType: "text/html",
-      body: `<!doctype html><html><head><title>x</title><script src="../analytics.js?v=2" data-ga4="G-TEST1234" data-member="${id}" defer></script></head><body><a href="https://example.com/">site</a></body></html>` }));
+      body: `<!doctype html><html><head><title>x</title><script src="../analytics.js?v=3" data-ga4="G-TEST1234" data-member="${id}" defer></script></head><body><a href="https://example.com/">site</a></body></html>` }));
     await page.goto(base + "/m/" + encodeURIComponent(id) + ".html");
     await page.waitForTimeout(200);
     const pv = (await events(page)).filter(e => e.name === "page_view");
@@ -142,7 +151,7 @@ try {
     await context.close(); passed++;
   }
 
-  // 5. ?notrack:這台瀏覽器之後都不送;?track 恢復
+  // 5. ?notrack 之後不追蹤。恢復需本人在隱私頁按下按鈕。
   {
     const { context, page, errors } = await fresh();
     await page.goto(base + "/index.html?notrack");
@@ -150,6 +159,10 @@ try {
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => typeof window.gtag), "undefined");
     await page.goto(base + "/index.html?track");
+    assert.equal(await page.evaluate(() => typeof window.gtag), "undefined");
+    await page.goto(base + "/privacy.html");
+    await page.click("#restore-analytics");
+    await page.goto(base + "/index.html");
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => typeof window.gtag), "function");
     assert.deepEqual(errors, []);
