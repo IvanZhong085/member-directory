@@ -645,7 +645,7 @@
 <div class="modal-overlay" id="leave-modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="leave-title">
     <h3 id="leave-title">還有尚未發布的變更</h3>
-    <p class="modal-lead">你的修改已<b>暫存在這台裝置</b>，不會遺失；但公開的會員名錄現在顯示的還是<b>上一次發布</b>的版本。要先發布再回名錄嗎？</p>
+    <p class="modal-lead">公開名錄仍顯示上一次發布的版本。草稿預設只暫存在<b>目前分頁</b>，登出或關閉分頁後可能無法復原。要先發布再回名錄嗎？</p>
     <div class="modal-actions">
       <button class="btn btn-sm" id="leave-stay" type="button">留在這裡繼續改</button>
       <span style="flex:1"></span>
@@ -710,7 +710,7 @@
     <li><b>刪除成員</b>：成員卡右上的刪除鈕，刪除後右下角會跳出「<b>復原</b>」按鈕，按錯可立即救回。（分組整組刪除已移除，避免誤刪。）</li>
     <li><b>上一步／下一步</b>：左上角兩個箭頭（或 <code>Ctrl+Z</code>／<code>Ctrl+Y</code>），最多可往前回復 10 步。</li>
     <li><b>換照片＋裁剪</b>：點「更換照片」選圖後，會跳出裁剪框，拖曳、縮放把人物放進框內再「套用」。</li>
-    <li><b>暫存</b>：按「暫存」把目前進度立即存進這台裝置的瀏覽器（不會發布出去），下次打開還在。</li>
+    <li><b>暫存</b>只儲存在目前分頁，不會發布。登入時勾選私人裝置才會跨分頁保留，這些草稿會以明文存放在瀏覽器中。共用電腦請勿勾選。</li>
     <li><b>我有…／我要…</b>：每行一項。「我有」寫手上的資源、專長、人脈；「我要」寫想被引薦到的對象與需求。兩欄都會顯示在成員內頁與分享卡上。</li>
     <li><b>最後更新時間</b>：任何欄位一改動就會自動蓋章，顯示在成員卡標頭、成員內頁與匯出的 CSV；純調整排序不算修改。</li>
     <li><b>分組列</b>：在左側；電腦可用 <code>«</code> 收合、手機點左上 <code>☰</code> 叫出。新增分組用「+ 新增組」或列表下方虛線鈕。</li>
@@ -723,6 +723,6 @@
 <script src="site-config.js?v=13" defer></script>
 <script src="csv-schema.js?v=4" defer></script>
 <script src="admin-logic.js?v=5" defer></script>
-<script src="admin.js?v=20" defer></script>
+<script src="admin.js?v=21" defer></script>
 </body>
 </html>

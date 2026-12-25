@@ -129,6 +129,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tests/admin-fast-load-browser.test.mjs
 
+      - name: 驗證照片、名片與商品照發布前的本人同意確認
+        if: ${{ !cancelled() }}
+        run: node tests/photo-consent-browser.test.mjs
+
       - name: 驗證開站彈出廣告(時機、關閉、每天一次、檔期、手機)
         if: ${{ !cancelled() }}
         run: node tests/popup-ad-browser.test.mjs
