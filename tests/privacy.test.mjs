@@ -171,6 +171,22 @@ function dataFile(path,obj){ return {path,contentB64:Buffer.from(JSON.stringify(
   console.log("通過　未審文字只有審核者能看，不經公開提交、舊版快取或一般發布");
 }
 {
+  const {env,gh,post,fetch,login} = setup();
+  const session = await login("manager");
+  const first = await post("intake",intake);
+  const second = await post("intake",{...intake,applicant:{name:"第二筆測試"}});
+  assert(first.ok && second.ok);
+  const before = gh.head;
+  await env.PENDING_IMAGES.delete("applicants/v1/"+second.pid+".json");
+  const missing = await fetch("read",{session,privatePending:true,paths:[group,pending]});
+  assert.equal(missing.status,502);
+  assert.deepEqual(await missing.json(),{ok:false,error:"pending_record_missing",path:pending});
+  assert.deepEqual(await post("pending-audit",{session}),{ok:false,error:"pending_record_missing"});
+  assert.equal(gh.head,before);
+  assert.ok(await env.PENDING_IMAGES.get("applicants/v1/"+first.pid+".json"));
+  console.log("通過　多筆待審有缺件時不回傳局部名單，也不將其他申請誤判為可清理");
+}
+{
   const {env,gh,post,login} = setup();
   const session = await login("editor");
   const intakeRes = await post("intake",intake);

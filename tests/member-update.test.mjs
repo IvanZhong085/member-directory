@@ -1116,7 +1116,7 @@ hr("㊶ 照片不合格 → 整筆退回(不靜默丟照片);擋在讀網站之�
   const w = world();
   const big = await submit(w, { changes:{ company:"x" }, photos:{ image: IMG(1, 200 * 1024 + 1) } });
   chk("★ 解碼後超過 200KB → 413 pending_image_too_large {field:image}", big._status === 413 &&
-      big.error === "pending_image_too_large" && big.field === "image" && big.reason === "too_large" && big.max === 200 * 1024, brief(big));
+      big.error === "pending_image_too_large" && big.field === "image" && big.reason === "too_large" && big.bytes === 200 * 1024 + 1 && big.max === 200 * 1024, brief(big));
   chk("沒有讀公開網站、沒有任何 R2 呼叫", big._pages === 0 && big._r2.length === 0, `pages=${big._pages} r2=${big._r2.length}`);
   const ok200 = await submit(w, { label:"A1・王大銘", name:"王大銘", changes:{}, photos:{ image: IMG(1, 200 * 1024) } });
   chk("剛好 200KB → 收", ok200.ok === true && ok200.photos === 1, brief(ok200));
