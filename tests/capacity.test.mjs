@@ -137,7 +137,7 @@ hr("④ ★ 滿載狀態下的認領(只進不出死鎖的反面驗證)");
   chk("滿載時新申請被擋", full.error === "pending_full");
 
   const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" }, "fixture");
-  const r = await (await post(env, "/claim", { session:sLeader, pid: before[0].pid })).json();
+  const r = await (await post(env, "/claim", { session:sLeader, pid: before[0].pid, photoConsentConfirmed:true })).json();
   chk("★ 滿載時仍然認領得動", r.ok === true, JSON.stringify(r).slice(0, 60));
   chk("待認領區少一筆", pendOf(gh).length === MAX_PENDING - 1);
 

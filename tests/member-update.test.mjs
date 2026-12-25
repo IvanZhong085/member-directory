@@ -121,7 +121,7 @@ const expectOf = (w, id, fields, code) => {
   return Object.fromEntries(fields.map(f => [f, m[f] == null ? "" : m[f]]));
 };
 const apply = (w, sess, uid, choices, expect, extra = {}, opt) =>
-  call(w, "/member-update-apply", Object.assign({ session:sess, uid, choices, expect }, extra), opt);
+  call(w, "/member-update-apply", Object.assign({ session:sess, uid, choices, expect, photoConsentConfirmed:true }, extra), opt);
 /* 直接把一筆請求改成「處理中」(模擬另一個分頁正在套用),metadata 一起改 —— 與真實 put 一樣整份取代。 */
 async function forceState(w, uid, state){
   const key = keyOf(uid);
@@ -1282,6 +1282,11 @@ hr("㊻ 套用照片:replace / append / skip,和組檔同一個 commit");
   const a = await submit(w, { changes:{ company:"照片也換" }, photos:{ image: dataUrl(I), card: dataUrl(C), products: P.map(x => dataUrl(x, "image/png")) } });
   const allKeys = [keyOf(a.uid)].concat(imgKeysOf(w, a.uid));
   const n0 = commitsWith(w, "夥伴資料更新").length;
+  const blobs = w.gh.blobs.size;
+  const denied = await apply(w, sA1, a.uid, { company:"replace", image:"replace", card:"replace", products:"replace" },
+    { company:"", image:"", card:"", products:[] }, { photoConsentConfirmed:undefined });
+  chk("待審照片漏掉本次確認，整批保留且沒有建立公開檔案", denied.error === "photo_consent_required" &&
+    w.gh.blobs.size === blobs && commitsWith(w,"夥伴資料更新").length === n0 && imgKeysOf(w,a.uid).length === 4);
   const r = await apply(w, sA1, a.uid, { company:"replace", image:"replace", card:"replace", products:"replace" },
                         { company:"", image:"", card:"", products:[] });
   const m = memberOf(w, "g3_m1");

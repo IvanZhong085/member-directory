@@ -117,7 +117,7 @@ const w1 = world();
   const imgBytes = Buffer.from([0xff,0xd8,0xff,0xe0,0,6,0x4a,0x46,0x49,0x46,0xff,0xda,0,2,0,0xff,0xd9]);
 
   const pub1 = await (await post(w1, "/publish", {
-    session: sOwner,
+    session: sOwner, photoConsentConfirmed:true,
     files: [
       { path:"images/g3_m1_x_abc1234567.jpg", contentB64: imgBytes.toString("base64") },
       { path:"data/a1.json", contentB64: enc(a1Str) },

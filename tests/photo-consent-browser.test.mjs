@@ -46,7 +46,7 @@ async function verify(action, field, width){
         await gate;
         return reply({ok:true,files:{[p]:{exists:true, text:JSON.stringify(files[p],null,2)+"\n",hash:"mock",blobSha:"test"}}});
       }
-      if(file === "publish") published.push(req.postDataJSON().files);
+      if(file === "publish") published.push(req.postDataJSON());
       return reply({ok:true});
     });
 
@@ -92,8 +92,9 @@ async function verify(action, field, width){
     await sent;
     assert.deepEqual(dialogs,[true,true],"取消後再試仍要確認");
     assert.equal(published.length,1);
-    const photos = published[0].filter(f => f.path.startsWith("images/"));
-    const body = published[0].find(f => f.path === "data/a1.json");
+    assert.equal(published[0].photoConsentConfirmed,true,"發布要附上這次的照片確認");
+    const photos = published[0].files.filter(f => f.path.startsWith("images/"));
+    const body = published[0].files.find(f => f.path === "data/a1.json");
     assert.equal(photos.length,1);
     const member = JSON.parse(Buffer.from(body.contentB64,"base64").toString("utf8")).members[0];
     assert.equal("images/"+(field === "products" ? member.products[0] : member[field]),photos[0].path);

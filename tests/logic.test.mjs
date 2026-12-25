@@ -804,7 +804,7 @@ hr("⑳ 審核區:套用／重新整理之後不能復原到寫入之前;處理�
   };
   const constSrc = (s, name) => (new RegExp("^[ \\t]*const " + name + " = [^\\n]*;$", "m").exec(s) || [""])[0];
   const FNS = ["updateHistoryButtons", "resetHistory", "undo", "findMemberById", "mupdRawValue",
-               "imageNeedsReview", "mupdForget", "mupdApply", "mupdReloadData", "mupdReloadAll", "mupdDrop", "mupdBatchDrop"];
+               "claimPending", "imageReviewMessage", "mupdForget", "mupdApply", "mupdReloadData", "mupdReloadAll", "mupdDrop", "mupdBatchDrop"];
   const CONSTS = ["publicNotice", "photoNotice", "snapshot", "restore", "mupdCode", "mupdKey", "mupdCardBusy", "mupdLabel"];
   const missing = FNS.filter(n => !fnSrc(asrc, n)).concat(CONSTS.filter(n => !constSrc(asrc, n)));
   chk("admin.js 切得出要測的函式", !missing.length, missing.length ? "缺 " + missing.join("、") : "");
@@ -862,11 +862,30 @@ hr("⑳ 審核區:套用／重新整理之後不能復原到寫入之前;處理�
   const REQ = (o = {}) => Object.assign({ uid:"u_aaaaaa1", memberId:"g3_m1", name:"曾俊凱", code:"A1",
                                           sat:"2026-09-30T02:00:00.000Z", note:"", cleared:[] }, o);
 
+  {
+    const c = makeCtx({api:(_p, body) => body.allowMissingImages
+      ? {ok:false,error:"photo_consent_required"} : {ok:false,error:"pending_image_missing",fields:["image"]}});
+    c.PENDING = [{pid:"p_test",name:"測試申請"}];
+    c.canEditGroup = () => true;
+    c.workerCaps = {claim:true};
+    c.loadSession = () => "test";
+    const asked = [];
+    c.confirm = msg => { asked.push(msg); return asked.length !== 1; };
+    await c.claimPending("p_test","g3");
+    chk("認領取消，沒有送出", asked[0].includes("本人同意") && !c.log.some(x=>x.t === "api"));
+    await c.claimPending("p_test","g3");
+    const sent = c.log.filter(x=>x.t === "api" && x.p === "/claim");
+    chk("認領重試仍需取得確認，缺圖再確認也有附上本次聲明",asked.length === 3 && asked[1].includes("本人同意") &&
+      sent.length === 2 && sent.every(x=>x.body.photoConsentConfirmed === true) && sent[1].body.allowMissingImages);
+    chk("確認未送達時保留申請並說明", c.PENDING.length === 1 && c.log.some(x=>x.t === "toast" && x.msg.includes("確認本人同意")));
+  }
+
   /* (a) 復原歷史 */
   {
     const c = makeCtx({ api: () => ({ ok:true, memberId:"g3_m1", applied:["company"], warnings:[] }) });
     seedHistory(c);
     await c.mupdApply(el, view(REQ()));
+    chk("只套用公司名稱不帶照片同意",c.log.some(x=>x.t === "api" && x.body.photoConsentConfirmed === false));
     chk("★ 套用成功、重讀線上資料之後:上一步／重做清空,「上一步」按鈕停用", cleared(c),
         `undo=${c.undoStack.length} redo=${c.redoStack.length} btn=${c.btn.undo.disabled}`);
     c.undo();
@@ -962,6 +981,7 @@ hr("⑳ 審核區:套用／重新整理之後不能復原到寫入之前;處理�
     // 沒有形象照(欄位不存在)、名片有、商品照裡混了一個非字串
     await c.mupdApply(el, photoView(M1("", { card:"g3_m1_card_old.jpg", products:["p1.jpg", 7] })));
     const api = c.log.find(x => x.t === "api" && x.p === "/member-update-apply");
+    chk("套用新圖附上這次的照片確認",!!api && api.body.photoConsentConfirmed === true && asked.includes("本人同意"));
     chk("★ choices 原樣送出(含照片欄位)", !!api && eq(api.body.choices, { company:"skip", image:"replace", card:"replace", products:"append" }),
         api && JSON.stringify(api.body.choices));
     chk("★ expect:形象照沒有 → \"\"、名片 → 檔名字串、商品照 → 字串陣列;沒勾的欄位不送",

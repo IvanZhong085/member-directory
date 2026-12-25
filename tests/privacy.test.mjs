@@ -88,8 +88,9 @@ function setup(){
   assert.equal(W.canPublishImage("a.png",jpg),false);
   assert.equal(W.canPublishImage(name,jpg.subarray(0,-2)),false);
   const img = {path:"images/"+name,contentB64:jpg.toString("base64")};
-  assert.equal(W.checkNewImages([img]),"photo_not_linked");
-  assert.equal(W.checkNewImages([img,dataFile(group,{members:[{image:name}]})]),null);
+  assert.equal(W.checkNewImages([img]),"photo_consent_required");
+  assert.equal(W.checkNewImages([img],true),"photo_not_linked");
+  assert.equal(W.checkNewImages([img,dataFile(group,{members:[{image:name}]})],true),null);
   console.log("通過　照片需有對應會員，攔下明顯格式錯誤和含私有中繼資料的測試檔");
 }
 const marker = "虛構僅供審核的字串";
@@ -120,7 +121,10 @@ function dataFile(path,obj){ return {path,contentB64:Buffer.from(JSON.stringify(
 {
   const {env, gh, post, login, fetch} = setup();
   const editor = await login("editor"), viewer = await login("observer"), owner = await login("manager");
-  assert.equal((await post("ping",{})).caps.privatePending,true);
+  const {caps} = await post("ping",{});
+  assert.equal(caps.privatePending,true);
+  assert.equal(caps.accountSession,true);
+  assert.equal(caps.photoConsent,true);
   const queue = {secret:intake.secret,checkQueueOnly:true};
   assert.deepEqual(await post("intake",queue),{ok:true,queueEmpty:true});
   assert.equal((await post("intake",{checkQueueOnly:true})).ok,false);
