@@ -434,6 +434,8 @@ function makeUpd(opts = {}) {
                                      .replace("HH", pad(d.getUTCHours())).replace("mm", pad(d.getUTCMinutes())),
       sleep: () => { st.sleeps++; },
       base64Encode: b => Buffer.from(b).toString("base64"),
+      DigestAlgorithm:{SHA_256:"SHA-256"},
+      computeDigest:(type,bytes)=>Array.from(crypto.createHash("sha256").update(Buffer.from(bytes)).digest()),
     },
     DriveApp: {
       getFileById: id => {
@@ -467,7 +469,10 @@ function makeUpd(opts = {}) {
       if (url.startsWith(DRIVE_META)) {
         const id = decodeURIComponent(url.slice(DRIVE_META.length).replace(/\?.*$/, "")), f = st.drive.get(id);
         if (!f || f.noThumb) return resp(404, JSON.stringify({ error: { code: 404 } }));
-        return resp(200, JSON.stringify({ thumbnailLink: THUMB + encodeURIComponent(id) + "=s220" }));
+        return resp(200, JSON.stringify({thumbnailLink: THUMB + encodeURIComponent(id) + "=s220",
+          ...(/fields=thumbnailLink,size,sha256Checksum/.test(url) ? {
+            size:String(f.bytes.length),sha256Checksum:crypto.createHash("sha256").update(f.bytes).digest("hex")
+          } : {})}));
       }
       if (url.startsWith(THUMB)) {
         const m = /^([^=]+)=w(\d+)$/.exec(url.slice(THUMB.length)), f = m && st.drive.get(decodeURIComponent(m[1]));
@@ -600,7 +605,7 @@ console.log("新夥伴照片：大 PNG、縮圖備援、五張完整送件與隱
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(n - 8, 1)]) });
   const jpeg = (id, n) => ({ mime: "image/jpeg", bytes: jpegOf(id, n - 8) });
   const limit = 190 * 1024;
-  function intake(photo) {
+  function intake(photo, result, stamp=Date.UTC(2026,0,5)) {
     const env = makeUpd(), st = env.__st, posts = [];
     const id = "PRIVATE_FILE_MARKER", name = "收件測試代號";
     st.drive.set(id, photo);
@@ -609,10 +614,12 @@ console.log("新夥伴照片：大 PNG、縮圖備援、五張完整送件與隱
       if (url === RELAY + "/ping") return [200, {ok:true, caps:{privatePending:true}}];
       if (url !== RELAY + "/intake" || options.followRedirects !== false) throw Error("不該連到其他服務");
       posts.push(JSON.parse(options.payload));
-      return [200, {ok:true, photos:5, pending:1, warnings:[]}];
+      return [200, result || {ok:true, photos:5, pending:1, warnings:[]}];
     };
-    env.onNewMemberSubmit(fakeEvent({"姓名":name, "形象照":[id], "名片照片":["c"], "商品照片":["one","two","three"]}));
-    return {posts, logs:logText(env), others, name};
+    const event = fakeEvent({"姓名":name, "形象照":[id], "名片照片":["c"], "商品照片":["one","two","three"]});
+    event.response.getTimestamp=()=>new Date(stamp);
+    env.onNewMemberSubmit(event);
+    return {posts, logs:logText(env), others, name, sent:st.sent};
   }
   const large = png(535 * 1024), converted = jpeg("portrait", 121 * 1024);
   const convert = t => { if (t !== "image/jpeg") throw Error("轉檔類型不對"); return converted; };
@@ -624,6 +631,11 @@ console.log("新夥伴照片：大 PNG、縮圖備援、五張完整送件與隱
       a.card === r.others[0] && JSON.stringify(a.products) === JSON.stringify(r.others.slice(1)) &&
       !r.posts[0].allowMissingPhotos);
     ok("轉圖紀錄沒有檔案識別碼、申請人或圖檔內容", !/PRIVATE_FILE_MARKER|收件測試代號|data:image/.test(r.logs));
+    const original = r.posts[0]?.sourcePhotos;
+    ok("保留 Google 最初送出時間和原圖大小、逐張摘要，不含檔案 ID",
+      r.posts[0]?.submittedAt===Date.UTC(2026,0,5) && original?.image?.bytes===large.bytes.length &&
+      original?.image?.sha256 === crypto.createHash("sha256").update(large.bytes).digest("hex") &&
+      Object.keys(original).length===5 && !!original["product[2]"] && !JSON.stringify(r.posts).includes("PRIVATE_FILE_MARKER"));
   }
   const within = png(limit);
   ok("恰好達上限的 PNG 保留原格式及內容", intake({...within, convert}).posts[0]?.applicant.image === dataUrlOf(within));
@@ -633,6 +645,13 @@ console.log("新夥伴照片：大 PNG、縮圖備援、五張完整送件與隱
   ok("較大的 JPEG 縮圖超限時使用下一級合格縮圖", r1.posts[0]?.applicant.image === dataUrlOf(medium));
   const r2 = intake({...largeJpeg, thumbnail: width => width >= 500 ? largeJpeg : medium});
   ok("原有三種寬度都超限，仍可取得較小的合格縮圖", r2.posts[0]?.applicant.image === dataUrlOf(medium));
+  const small = intake({...largeJpeg, thumbnail: width => width>240 ? largeJpeg : medium});
+  ok("形象照大到 320 像素仍超限，自動取可用的 240 像素版本",small.posts[0]?.applicant.image===dataUrlOf(medium));
+  const old=intake(medium,{ok:true,ignoredOlder:true,pending:1});
+  ok("延遲的舊稿不再次通知成功或歸檔",old.sent.length===0 && old.logs.includes("較新") && !old.logs.includes("已送進待認領區"));
+  const corrupt=intake({...medium,thumbnail:width=>width>700 ? {...medium,bytes:medium.bytes.subarray(0,-3)} : medium});
+  ok("縮圖截斷時自動改取其他尺寸，不發送已損毀的版本",corrupt.posts[0]?.applicant.image===dataUrlOf(medium));
+  ok("實際表單時間損壞時停止送件，不可冒充最新版本",intake(medium,null,NaN).posts.length===0);
   const failed = {...large, noThumb:true, convert:()=>{throw Error("PRIVATE_FILE_MARKER");}};
   ok("指定尺寸與轉檔都失敗，仍可從 Drive 取得內建縮圖",
     intake({...failed, nativeThumb:medium}).posts[0]?.applicant.image === dataUrlOf(medium));
@@ -1827,7 +1846,7 @@ await (async () => {
     const prep = env.prepareNewMember_(response);
     ok("預檢五張後不寄信、不送件", !prep.photoFails.length && !st.sent.length &&
        !st.fetches.some(url => url.startsWith(RELAY)) && !logText(env).includes(marker));
-    const r = await viaWorker(env, () => env.parseRelayResponse_(env.postNewMember_(RELAY,SECRET,prep.applicant)));
+    const r = await viaWorker(env, () => env.parseRelayResponse_(env.postNewMember_(RELAY,SECRET,prep.applicant,prep)));
     const result = r.out.out;
     const index = JSON.parse(gh.files().get("data/_pending.json"));
     const stored = r2.peekJson("applicants/v1/" + result?.pid + ".json");

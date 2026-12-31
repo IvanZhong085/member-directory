@@ -763,6 +763,15 @@ function reserveIntake_() {
 
 /* 只整理原回覆與轉圖。檢查附件時不轉送、不寄信、不搬動原檔。 */
 function prepareNewMember_(response) {
+  // 使用按下送出時的時間，避免先送出的表單因為轉檔較久，反而蓋掉新版。
+  var stamp, invalidStamp = false;
+  if (typeof response.getTimestamp === "function") {
+    try {
+      var submitted = response.getTimestamp();
+      stamp = submitted && submitted.getTime();
+      invalidStamp = !stamp || !isFinite(stamp);
+    } catch (e) { invalidStamp = true; }
+  }
   var byTitle = {};
   var items = response.getItemResponses();
   for (var i = 0; i < items.length; i++) {
@@ -802,9 +811,12 @@ function prepareNewMember_(response) {
      現在:表單上傳了幾張,就必須成功轉出幾張;任何一張失敗就**整筆不送**,
      資料與原檔都還在 Form/Drive,修好之後可以補送。
      ★ 商品照也不再先 .filter() —— 那會讓索引與原始欄位對不起來,查問題時找錯張。 */
-  var photoFails = [];
+  var photoFails = [], sourcePhotos = {};
+  if (photos.length > 1 || cards.length > 1 || products.length > 5) photoFails.push("照片張數超限");
   var conv = function (id, label, field) {
-    var url = driveImageDataUrl_(id, 900, label);
+    var original = {}, url = "";
+    try { url = driveImageDataUrl_(id, 900, label, original); } catch (ignore) {}
+    if (original.bytes && original.sha256) sourcePhotos[field] = original;
     if (!url) photoFails.push(field);
     return url;
   };
@@ -819,14 +831,22 @@ function prepareNewMember_(response) {
              "、名片 " + (cards.length ? (applicant.card ? "✓" : "✗") : "—") +
              "、商品 " + applicant.products.filter(String).length + "/" + prodIds.length + " 張");
 
-  return { applicant: applicant, photos: photos, cards: cards, products: products, photoFails: photoFails };
+  return { applicant: applicant, photos: photos, cards: cards, products: products, photoFails: photoFails,
+           submittedAt:stamp, invalidStamp:invalidStamp, sourcePhotos:sourcePhotos };
 }
 
-function postNewMember_(relay, secret, applicant) {
+function postNewMember_(relay, secret, applicant, prepared) {
+  // 明列欄位。不可把 prepared 中的雲端硬碟檔案 ID、檔名或連結送給發布服務。
+  var packet = {secret:secret, applicant:applicant};
+  if (prepared) {
+    if (prepared.invalidStamp || prepared.photoFails.length) throw new Error("收件檢查未通過");
+    packet.submittedAt = prepared.submittedAt;
+    packet.sourcePhotos = prepared.sourcePhotos;
+  }
   return UrlFetchApp.fetch(relay + "/intake", {
     method: "post",
     contentType: "application/json",
-    payload: JSON.stringify({ secret: secret, applicant: applicant }), followRedirects: false,
+    payload: JSON.stringify(packet), followRedirects: false,
     muteHttpExceptions: true,
   });
 }
@@ -856,6 +876,11 @@ function onNewMemberSubmit(e) {
   var prepared = prepareNewMember_(e.response);
   var applicant = prepared.applicant, photoFails = prepared.photoFails;
   var photos = prepared.photos, cards = prepared.cards, products = prepared.products;
+  if (prepared.invalidStamp) {
+    Logger.log("未取得原始送出時間，保留原回覆，請稍後補送。");
+    notifyIntakeFailure_(applicant.name, "送出時間無法確認", "請確認原表單回覆時間後補送，待認領區的資料仍然保留。");
+    return;
+  }
   if (photoFails.length) {
     Logger.log("✗ 這一筆【沒有】送出" +
                " —— 有上傳照片但轉檔失敗(" + photoFails.join("、") + ")。" +
@@ -868,7 +893,7 @@ function onNewMemberSubmit(e) {
 
   var res;
   try {
-    res = postNewMember_(relay, secret, applicant);
+    res = postNewMember_(relay, secret, applicant, prepared);
   } catch (err) {
     Logger.log("✗ 連不到發布服務:" + errText_(err) + "(回應仍在試算表裡,可請網管手動處理)");
     notifyIntakeFailure_(applicant.name, "連不到發布服務(Cloudflare Worker)",
@@ -884,6 +909,12 @@ function onNewMemberSubmit(e) {
   try { out = JSON.parse(body); } catch (err2) { out = null; }
 
   if (code === 200 && out && out.ok === true) {
+    if (out.orphanKeys) Logger.log("有舊稿檔案尚待清理，請管理員核對私有儲存盤點。");
+    if (out.ignoredOlder) {
+      Logger.log("待認領區已有較新版本，本次不覆蓋、不重複通知。");
+      return;
+    }
+    if (out.replaced) Logger.log("新版已通過質檢，取代先前 " + Number(out.replaced) + " 份待認領草稿。");
     Logger.log("✅ 已送進待認領區，照片 " + Number(out.photos || 0) + " 張，待認領共 " + Number(out.pending) + " 筆");
     /* 執行紀錄只顯示處理狀態，細節到有權限的後台查看。 */
     if (out.warnings && out.warnings.length) {
@@ -899,6 +930,8 @@ function onNewMemberSubmit(e) {
       why === "pending_image_store_unavailable" ? "Worker 還沒接上待認領照片的儲存空間(R2),請先完成設定再重送。" :
       why === "pending_image_too_large"         ? "照片超過單張上限,請用較小的圖或降低表單上傳解析度。" :
       why === "invalid_pending_image"           ? "照片格式不是名錄收得下的 JPEG/PNG/WebP。" :
+      why === "pending_changed"                 ? "送件時待認領資料已變動。請核對是否已經認領，避免重複發布。" :
+      why === "pending_write_uncertain"         ? "尚不能確認是否寫入，請先核對後台再決定是否補送。" :
       why === "pending_full"                    ? "待認領區已滿,請組長先認領或刪除幾筆再重送。" :
       why === "pending_entry_too_large"         ? "文字欄位太長,請縮短後重送。" :
       "請把這行紀錄提供給網管。";
@@ -925,10 +958,10 @@ function onNewMemberSubmit(e) {
 
 /* 先用高解析度縮圖。PNG 過大時在 Google 內轉 JPEG，維持原檔不變。
    同一張圖只要有一個版本合格就停止。全部失敗時由呼叫端擋下整筆申請。 */
-function driveImageDataUrl_(fileId, maxWidth, label) {
+function driveImageDataUrl_(fileId, maxWidth, label, originalInfo) {
   var tag = label || "照片";
   var widths = [Math.min(maxWidth || 900, 900), 700, 500];
-  var state = { code: 0, note: "" }, gotThumb = false, thumbTooLarge = false;
+  var state = { code: 0, note: "", originalInfo:originalInfo }, gotThumb = false, thumbTooLarge = false;
   function tryThumb(blob) {
     if (!blob) return "";
     gotThumb = true;
@@ -947,19 +980,30 @@ function driveImageDataUrl_(fileId, maxWidth, label) {
     if (gotThumb) break;
   }
 
-  // 原檔有機會直接合格，或轉成 JPEG 後保留更多細節。
+  // 原檔有機會直接合格，或轉成 JPEG 後保留更多細節。龐大原檔只取縮圖。
   var file, original = {}, readable = false;
   try {
     file = DriveApp.getFileById(fileId);
-    var raw = file.getBlob();
-    readable = true;
-    var full = blobToDataUrl_(raw, original);
-    if (full) return full;
+    if (file.getSize() <= 10 * 1024 * 1024) {
+      var raw = file.getBlob();
+      readable = true;
+      if (originalInfo && !originalInfo.sha256) {
+        try {
+          var originalBytes = raw.getBytes();
+          originalInfo.bytes = originalBytes.length;
+          originalInfo.sha256 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, originalBytes)
+            .map(function (v) { return ("0" + (v & 255).toString(16)).slice(-2); }).join("");
+        } catch (ignoreDigest) {}
+      }
+      var full = blobToDataUrl_(raw, original);
+      if (full) return full;
+    } else { original.tooLarge = true; }
   } catch (ignore) {}
 
-  // 只有過大的縮圖才需要再降尺寸；指定尺寸拿不到時改用 Drive 內建縮圖。
-  if (thumbTooLarge) {
-    var small = tryThumb(thumbBlob_(fileId, 400, state)) || tryThumb(thumbBlob_(fileId, 320, state));
+  // 大圖依序縮小，任何一個尺寸合格就停下。指定尺寸拿不到時再試 Drive 內建縮圖。
+  if (thumbTooLarge || original.tooLarge) {
+    var small = tryThumb(thumbBlob_(fileId, 400, state)) || tryThumb(thumbBlob_(fileId, 320, state)) ||
+                tryThumb(thumbBlob_(fileId, 240, state));
     if (small) return small;
   }
   if (file) {
@@ -988,12 +1032,20 @@ function driveImageDataUrl_(fileId, maxWidth, label) {
 function thumbBlob_(fileId, width, state) {
   try {
     var meta = UrlFetchApp.fetch(
-      "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=thumbnailLink",
+      "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) +
+        (state.originalInfo ? "?fields=thumbnailLink,size,sha256Checksum" : "?fields=thumbnailLink"),
       { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
     state.code = meta.getResponseCode();
     if (state.code === 200) {
       var link = "";
-      try { link = String(JSON.parse(meta.getContentText()).thumbnailLink || ""); }
+      try {
+        var info = JSON.parse(meta.getContentText());
+        link = String(info.thumbnailLink || "");
+        if (state.originalInfo && Number(info.size) > 0 && /^[a-f0-9]{64}$/i.test(info.sha256Checksum || "")) {
+          state.originalInfo.bytes = Number(info.size);
+          state.originalInfo.sha256 = info.sha256Checksum.toLowerCase();
+        }
+      }
       catch (e) { state.note = "縮圖資訊格式無法辨識"; }
       if (link) {
         // 結尾的 =s220 之類是尺寸參數,換成我們要的寬度。只有在最後一個「/」之後
@@ -1088,7 +1140,8 @@ function blobToDataUrl_(blob, result) {
     if (bytes.length > limit) { result.tooLarge = true; return ""; }
     // Apps Script 的 Byte[] 可含負數，統一以無號位元組比對。
     if (type === "image/jpeg" && (bytes.length < 4 || (bytes[0] & 255) !== 255 ||
-        (bytes[1] & 255) !== 216 || (bytes[2] & 255) !== 255)) return "";
+        (bytes[1] & 255) !== 216 || (bytes[2] & 255) !== 255 ||
+        (bytes[bytes.length-2] & 255) !== 255 || (bytes[bytes.length-1] & 255) !== 217)) return "";
     if (type === "image/png" && (bytes.length < 8 || (bytes[0] & 255) !== 137 ||
         bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71)) return "";
     if (type === "image/webp" && (bytes.length < 12 ||

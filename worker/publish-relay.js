@@ -409,6 +409,7 @@ async function handlePing(request, env){
               一定要先確認這一項,否則 Apps Script 送來的申請會被 503 擋下。 */
            pendingImages: env.PENDING_IMAGES ? PENDING_IMAGE_CAPABILITY : false,
            privatePending: !!env.PENDING_IMAGES, pendingImageCheck: !!env.PENDING_IMAGES,
+           pendingLatest: !!env.PENDING_IMAGES,
            accountSession: true, photoConsent: true,
            /* 夥伴資料更新(/member-update*)。待審核存在同一個 R2 bucket 的 updates/ 底下,
               所以同樣跟著 binding 走、不寫死 true:沒綁 R2 時這幾支一律 503,回報 true
@@ -1088,7 +1089,7 @@ async function loadApplicant(env, row){
     if(!obj) return {error:"pending_record_missing"};
     const entry = await obj.json();
     if(!entry || entry.pid !== row.ticket || typeof entry.name !== "string") return {error:"pending_unreadable"};
-    return {entry};
+    return {entry,etag:obj.etag};
   }catch(e){ return {error:"pending_record_unavailable"}; }
 }
 async function readApplicants(env, bytes){
@@ -1101,6 +1102,130 @@ async function readApplicants(env, bytes){
   // 任何一筆讀不到就只交回錯誤代碼，不回傳不完整的清單。
   if(failed) return {error:failed.error};
   return {list:result.map(item => item.entry)};
+}
+
+// 去重只在「同一份待審索引」內進行。三欄都必須完整，不接受模糊比對、縮寫或推測。
+const APPLICANT_ID_FIELDS = ["name","company","title"];
+const APPLICANT_TEXT_FIELDS = [...APPLICANT_ID_FIELDS,"services","targets","have","want","tagline","business_items","website"];
+function identityOf(a){
+  const key = APPLICANT_ID_FIELDS.map(k => typeof a[k] === "string" ? a[k].trim().normalize("NFC") : "");
+  return key.every(Boolean) ? JSON.stringify(key) : null;
+}
+function bySubmission(a,b){
+  return (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
+}
+function matchingDrafts(all,a){
+  const id = identityOf(a);
+  return id ? all.filter(x => identityOf(x) === id).sort(bySubmission) : all.filter(x => x.pid === a.pid);
+}
+function pendingKeys(a,includeRecord){
+  const refs = a.photoRefs || {};
+  const keys = [refs.image,refs.card,...(Array.isArray(refs.products) ? refs.products : [])]
+    .filter(r => r && keyBelongsToPid(r.key,a.pid)).map(r => r.key);
+  if(includeRecord && TICKET_RE.test(a.pid)) keys.push(applicantKey(a.pid));
+  return keys;
+}
+
+// 比對以第一份為準。舊原文和舊圖片不複製到新稿，只留下私有統計和內容摘要。
+// 文字按 Unicode 碼點及 UTF-8 位元組數量計算，不用字數相等猜測內文相同。
+async function measureDraft(a, raw = a, originals = {}){
+  const enc = new TextEncoder(), out = {};
+  await Promise.all(APPLICANT_TEXT_FIELDS.map(async field => {
+    const v = raw[field] ?? "";
+    const text = Array.isArray(v) ? v.join("\n") : String(v);
+    const bytes = enc.encode(text);
+    out[field] = {chars:Array.from(text).length, bytes:bytes.length, hash:await sha256Hex(bytes)};
+  }));
+  const refs = a.photoRefs || {};
+  const add = (key,ref) => {
+    if(!ref) return;
+    const m = out[key] = {bytes:ref.bytes, hash:ref.sha256, mime:ref.mime};
+    const orig = originals?.[key];
+    if(Number.isSafeInteger(orig?.bytes) && orig.bytes > 0 && typeof orig.sha256 === "string" && SHA256_RE.test(orig.sha256)){
+      m.originalBytes = orig.bytes;
+      m.originalHash = orig.sha256;
+    }
+  };
+  add("image",refs.image);
+  add("card",refs.card);
+  (refs.products || []).forEach((ref,i)=>add("product["+i+"]",ref));
+  return out;
+}
+function firstTime(a){ return a.firstAt || a.at; }
+async function compareWithFirst(a,previous){
+  const first = previous.slice().sort((x,y)=>(Date.parse(firstTime(x))||0)-(Date.parse(firstTime(y))||0))[0];
+  const target = {...a};
+  if(first){
+    target.baseline = first.baseline || first.measure || await measureDraft(first);
+    target.firstAt = firstTime(first);
+    target.versions = previous.reduce((n,x)=> n + (x.versions || 1), a.versions || 1);
+  }
+  return target;
+}
+function qualitySummary(a){
+  const fields = [];
+  if(a.baseline && a.measure){
+    const slots = ["image","card",...Array.from({length:5},(_,i)=>"product["+i+"]")];
+    for(const field of [...APPLICANT_TEXT_FIELDS,...slots]){
+      const prior = a.baseline[field], now = a.measure[field];
+      if(!prior && !now) continue;
+      const row = {field, beforeBytes:prior?.bytes || 0, bytes:now?.bytes || 0};
+      const same = !!prior && !!now && prior.hash === now.hash && prior.bytes === now.bytes;
+      if(APPLICANT_TEXT_FIELDS.includes(field)){
+        row.beforeChars = prior?.chars || 0;
+        row.chars = now?.chars || 0;
+        row.same = same && row.chars === row.beforeChars;
+      }else{
+        row.fileSame = same && prior.mime === now.mime;
+        if(prior?.originalBytes) row.beforeOriginalBytes = prior.originalBytes;
+        if(now?.originalBytes) row.originalBytes = now.originalBytes;
+        if(prior?.originalHash && now?.originalHash){
+          row.originalSame = prior.originalHash === now.originalHash && row.beforeOriginalBytes === row.originalBytes;
+        }
+        row.same = row.fileSame && row.originalSame !== false;
+      }
+      fields.push(row);
+    }
+  }
+  return {versions:a.versions || 1, checked:!!a.measure, fields, same:fields.length > 0 && fields.every(r=>r.same)};
+}
+
+// 收件當下就完成比對，只回傳統計。逐欄明細限後台讀取。
+function comparisonResult(a){
+  if(!a.baseline || !a.measure) return undefined;
+  const report = qualitySummary(a);
+  return {same:report.same,changed:report.fields.filter(row=>!row.same).length};
+}
+
+// 舊版可能已收下多張同人票。讀取只投影最後一張，清理與認領必須在同一個提交中完成。
+// 後台的預覽僅需知道照片是否存在，無需物件位置、逐欄內容摘要或原始檔案識別碼。
+async function pendingForAdmin(entries){
+  const result = [];
+  for(const a of entries){
+    const group = matchingDrafts(entries,a);
+    if(group[group.length-1] !== a) continue;
+    const view = await compareWithFirst(a,group.slice(0,-1));
+    if(view.baseline && !view.measure) view.measure = await measureDraft(a);
+    view.quality = qualitySummary(view);
+    delete view.baseline;
+    delete view.firstAt;
+    delete view.measure;
+    delete view.versions;
+    if(view.photoRefs){
+      const refs = view.photoRefs;
+      view.photoRefs = {image:!!refs.image,card:!!refs.card,products:(refs.products || []).map(Boolean)};
+    }
+    result.push(view);
+  }
+  return result;
+}
+
+// 僅對已知完整的新版執行替換。舊稿無論相同與否都由新版取代，定稿後才清掉舊物件。
+async function cleanSuperseded(env,old){
+  const keys = old.flatMap(a=>pendingKeys(a,true));
+  if(!keys.length) return 0;
+  try{ await env.PENDING_IMAGES.delete(keys); return 0; }
+  catch(e){ return (await deletePendingImages(env,keys)).length; }
 }
 
 async function handleIntake(request, env){
@@ -1150,30 +1275,35 @@ async function handleIntake(request, env){
   const pid = "p_" + crypto.randomUUID().replace(/-/g, "");
   const applicant = sanitizeApplicantText(body && body.applicant, pid);
   if(!applicant) return json(env, { ok:false, error:"bad_applicant" }, 400);
-
-  /* 照片:先全部解析驗證,再全部上傳。任何一張不合格就整筆退回 ——
-     不再有「靜默丟掉一張照片但回報成功」這種結果。
-     只有 Apps Script 明確送 allowMissingPhotos 時才容許缺照片,而且會在申請上留下
-     photoWarnings,讓組長在後台看得到「這一筆少了什麼」。 */
-  const allowMissingPhotos = (body && body.allowMissingPhotos) === true;
-  const parsed = await parsePendingPhotos(body && body.applicant);
-  if(parsed.ok){
-    for(const p of parsed.photos){
-      const checked = await preparePendingImage(p.bytes, p.mime, p.sha256);
-      if(!checked){
-        return json(env, {ok:false, error:"invalid_pending_image", reason:"structure",
-          field:p.field + (p.index >= 0 ? "[" + p.index + "]" : "")}, 400);
-      }
-      Object.assign(p, checked);
-    }
+  const rawApplicant = body.applicant;
+  // 不拿截斷或濾掉控制字元的身分資料合併他人。
+  if(APPLICANT_ID_FIELDS.some(k=>rawApplicant[k] != null &&
+     (typeof rawApplicant[k] !== "string" || rawApplicant[k].trim() !== applicant[k]))){
+    return json(env,{ok:false,error:"bad_applicant"},400);
   }
+  const submittedAt = body.submittedAt === undefined ? startedAt : body.submittedAt;
+  if(!Number.isSafeInteger(submittedAt) || submittedAt < 1 || submittedAt > startedAt + 300000){
+    return json(env,{ok:false,error:"bad_submission_time"},400);
+  }
+  applicant.at = new Date(submittedAt).toISOString();
+  if(rawApplicant.products != null && (!Array.isArray(rawApplicant.products) ||
+      rawApplicant.products.length > 5 || rawApplicant.products.some(v=>!v))){
+    return json(env,{ok:false,error:"invalid_pending_image",field:"products",reason:"count"},400);
+  }
+
+  // 所有已附的照片都須通過檢查，舊版客戶端也不能要求跳過壞圖。
+  const parsed = await parsePendingPhotos(rawApplicant);
   if(!parsed.ok){
-    if(!allowMissingPhotos){
-      return json(env, { ok:false, error:parsed.error, field:parsed.field, reason:parsed.reason,
-                         bytes:parsed.bytes, max:parsed.max }, 400);
+    return json(env, { ok:false, error:parsed.error, field:parsed.field, reason:parsed.reason,
+                       bytes:parsed.bytes, max:parsed.max }, 400);
+  }
+  for(const p of parsed.photos){
+    const checked = await preparePendingImage(p.bytes, p.mime, p.sha256);
+    if(!checked){
+      return json(env, {ok:false, error:"invalid_pending_image", reason:"structure",
+        field:p.field + (p.index >= 0 ? "[" + p.index + "]" : "")}, 400);
     }
-    applicant.photoWarnings = [{ field:parsed.field, reason:parsed.reason }];
-    parsed.photos = [];
+    Object.assign(p, checked);
   }
 
   /* 上傳到 R2。中途失敗就把這次已經上傳的刪掉 —— 不留半套,也不建立 pending 記錄。 */
@@ -1182,27 +1312,28 @@ async function handleIntake(request, env){
   for(const p of (parsed.photos || [])){
     const key = pendingKeyFor(pid, p.field, p.index, p.sha256, p.mime);
     try{
-      await env.PENDING_IMAGES.put(key, p.bytes, { httpMetadata:{ contentType: p.mime } });
+      const stored = await env.PENDING_IMAGES.put(key, p.bytes, {
+        onlyIf:{etagDoesNotMatch:"*"}, httpMetadata:{contentType:p.mime},
+      });
+      if(!stored) throw new Error("pending_image_conflict");
+      uploaded.push(key);
+      const copy = await env.PENDING_IMAGES.get(key);
+      if(!copy || await sha256Hex(new Uint8Array(await copy.arrayBuffer())) !== p.sha256){
+        throw new Error("pending_image_check_failed");
+      }
     }catch(e){
       await deletePendingImages(env, uploaded);
       return json(env, { ok:false, error:"pending_image_store_failed", field:p.field }, 502);
     }
-    uploaded.push(key);
     const ref = { key, mime:p.mime, bytes:p.bytes.length, sha256:p.sha256 };
     if(p.field === "image") photoRefs.image = ref;
     else if(p.field === "card") photoRefs.card = ref;
     else photoRefs.products.push(ref);
   }
   applicant.photoRefs = photoRefs;
-  if(!applicant.photoWarnings) applicant.photoWarnings = [];
+  applicant.photoWarnings = [];
+  applicant.measure = await measureDraft(applicant,rawApplicant,body.sourcePhotos);
 
-  /* 單筆 metadata 的大小上限。照片已經不在 JSON 裡,所以這個數字只跟文字有關 ——
-     它讓「同時能有幾筆待認領」變成一個可推導的保證,而不是隨照片大小浮動的估計。 */
-  const entryBytes = new TextEncoder().encode(JSON.stringify(applicant, null, 2)).length;
-  if(entryBytes > MAX_PENDING_ENTRY_BYTES){
-    await deletePendingImages(env, uploaded);
-    return json(env, { ok:false, error:"pending_entry_too_large", size:entryBytes, max:MAX_PENDING_ENTRY_BYTES }, 413);
-  }
 
   const headers = await ghHeaders(env);
   /* 從這裡開始,任何失敗都要把剛才上傳的 R2 物件清掉 —— 否則會留下沒有任何 pending
@@ -1216,17 +1347,11 @@ async function handleIntake(request, env){
   };
 
   const recordKey = applicantKey(pid);
-  try{
-    const saved = await env.PENDING_IMAGES.put(recordKey, JSON.stringify(applicant), {
-      onlyIf:{etagDoesNotMatch:"*"}, httpMetadata:{contentType:"application/json", cacheControl:"private, no-store"},
-    });
-    if(!saved) return await failWith({ok:false, error:"pending_record_conflict"}, 409);
-  }catch(e){ return await failWith({ok:false, error:"pending_record_unavailable"}, 502); }
-
-  // 只提交隨機票號。用 Git blob 版本防止同時收件或認領使待審清單互相覆蓋。
-  storedKeys.push(recordKey);
+  const privateHeaders = {contentType:"application/json",cacheControl:"private, no-store"};
+  // 每輪以 Git 索引版本決定需要替換的整組舊票。衝突時重新計算，不可直接沿用上輪的刪除名單。
+  let recordEtag = null, replaced = [], lostTicket = false;
   const MAX_INTAKE_TRIES = 5;
-  let pendingCount = 0;
+  let pendingCount = 0, comparison;
   for(let attempt = 0; ; attempt++){
     let current = [], sha = null;
     const read = await ghReadFile(env, headers, PENDING_PATH);
@@ -1246,10 +1371,70 @@ async function handleIntake(request, env){
       sha = read.sha;   // ★ 留住 sha 當樂觀鎖,別像以前丟掉
     }
     // read.bytes === null:還沒有這個檔,current 空、sha null(寫入時不帶 sha = 建立新檔)
-    if(current.length >= MAX_PENDING) return await failWith({ ok:false, error:"pending_full", max:MAX_PENDING }, 409);
-
-    if(!safePendingIndex(current)) return await failWith({ ok:false, error:"pending_migration_required" }, 409);
-    const next = current.concat([{ticket:pid}]);
+    if(!safePendingIndex(current)) return await failWith({ok:false,error:"pending_migration_required"},409);
+    if(current.length > MAX_PENDING) return await failWith({ok:false,error:"pending_unreadable"},502);
+    const items = await Promise.all(current.map(row=>loadApplicant(env,row)));
+    const failed = items.find(item=>item.error);
+    if(failed){
+      // 有人認領或替換了剛讀到的票號時，私有副本可能已被清掉。只在索引已變時重讀。
+      const latest = await ghReadFile(env,headers,PENDING_PATH);
+      if(latest.ok && latest.sha !== sha && attempt+1 < MAX_INTAKE_TRIES){
+        // 舊票已被處理，且來不及比對身分。若也找不到新版，就交由管理員核對原回覆。
+        lostTicket = true;
+        continue;
+      }
+      return await failWith({ok:false,error:failed.error},502);
+    }
+    const matches = matchingDrafts(items.map(x=>x.entry),applicant);
+    if((lostTicket || replaced.length) && !matches.length){
+      return await failWith({ok:false,error:"pending_changed"},409);
+    }
+    replaced = matches;
+    const newest = matches[matches.length-1];
+    if(newest && bySubmission(newest,applicant)>0){
+      // 舊表單可能因大圖轉檔而較晚抵達。只依版本鎖補足最早一份的比對基準，
+      // 最新票號、提交時間、原文、照片均不更動，過期的寫入也不能復活已認領的票。
+      const etag = items.find(x=>x.entry === newest).etag;
+      const checked = Date.parse(applicant.at)<Date.parse(firstTime(newest))
+        ? await compareWithFirst(newest,[applicant])
+        : {...newest,versions:(newest.versions || 1)+1};
+      if(!checked.measure) checked.measure = await measureDraft(newest);
+      comparison = comparisonResult(checked);
+      if(!etag || new TextEncoder().encode(JSON.stringify(checked,null,2)).length > MAX_PENDING_ENTRY_BYTES){
+        return await failWith({ok:false,error:"pending_record_conflict"},409);
+      }
+      try{
+        const saved = await env.PENDING_IMAGES.put(applicantKey(newest.pid),JSON.stringify(checked),{
+          onlyIf:{etagMatches:etag},httpMetadata:privateHeaders,
+        });
+        if(!saved && attempt+1 < MAX_INTAKE_TRIES) continue;
+        if(!saved) return await failWith({ok:false,error:"pending_changed"},409);
+      }catch(e){ return await failWith({ok:false,error:"pending_record_unavailable"},502); }
+      const left = await deletePendingImages(env,storedKeys);
+      return json(env,{ok:true,ignoredOlder:true,comparison,pending:current.length,orphanKeys:left.length || undefined});
+    }
+    const obsolete = new Set(matches.map(x=>x.pid));
+    const keep = current.filter(row=>!obsolete.has(row.ticket));
+    if(keep.length>=MAX_PENDING) return await failWith({ok:false,error:"pending_full",max:MAX_PENDING},409);
+    const next = keep.concat([{ticket:pid}]);
+    const record = await compareWithFirst(applicant,matches);
+    comparison = comparisonResult(record);
+    const entryBytes = new TextEncoder().encode(JSON.stringify(record,null,2)).length;
+    if(entryBytes>MAX_PENDING_ENTRY_BYTES){
+      return await failWith({ok:false,error:"pending_entry_too_large",size:entryBytes,max:MAX_PENDING_ENTRY_BYTES},413);
+    }
+    try{
+      const encoded = JSON.stringify(record);
+      const saved = await env.PENDING_IMAGES.put(recordKey,encoded,{
+        onlyIf: recordEtag ? {etagMatches:recordEtag} : {etagDoesNotMatch:"*"},
+        httpMetadata:privateHeaders,
+      });
+      if(!saved) return await failWith({ok:false,error:"pending_record_conflict"},409);
+      if(!recordEtag) storedKeys.push(recordKey);
+      recordEtag = saved.etag;
+      const copy = await env.PENDING_IMAGES.get(recordKey);
+      if(!copy || await copy.text() !== encoded) throw new Error("pending_record_check_failed");
+    }catch(e){ return await failWith({ok:false,error:"pending_record_unavailable"},502); }
     const bytes = new TextEncoder().encode(JSON.stringify(next, null, 2) + "\n");
     /* 寫入上限與讀取上限刻意是同一個數字:永遠不要寫出一份自己讀不回來的檔案。
        照片移出去之後這個檔只剩文字,單筆有 MAX_PENDING_ENTRY_BYTES 的上限、筆數有
@@ -1276,7 +1461,8 @@ async function handleIntake(request, env){
     }
     return await failWith({ ok:false, error:res.error, status:res.status }, 502);
   }
-  return json(env, { ok:true, pid, pending: pendingCount,
+  const left = await cleanSuperseded(env,replaced);
+  return json(env, { ok:true, pid, pending:pendingCount, replaced:replaced.length, comparison, orphanKeys:left || undefined,
                      photos: uploaded.length, warnings: applicant.photoWarnings });
 }
 
@@ -1314,7 +1500,7 @@ async function handleRead(request, env){
     if(p === PENDING_PATH){
       const pending = await readApplicants(env, r.bytes);
       if(pending.error) return {p, err:pending.error};
-      return {p, data:{exists:true, text:JSON.stringify(pending.list, null, 2) + "\n"}};
+      return {p, data:{exists:true, text:JSON.stringify(await pendingForAdmin(pending.list), null, 2) + "\n"}};
     }
     return {
       p,
@@ -1338,6 +1524,21 @@ async function handleRead(request, env){
    照片因此變成孤兒,只能等 30 天的 lifecycle 清掉。而且刪除與寫入不在同一個交易裡,
    語意也與 /claim(立即生效)不一致,使用者會困惑。
    改成伺服器端交易之後:先原子移除記錄,ref 更新成功才刪照片 —— 順序與 /claim 相同。 */
+// 待認領索引以同一個 Git 版本解析。舊分頁不可用前一份的同意直接發布新版。
+async function pendingSelection(env,list,idx){
+  if(list.length>MAX_PENDING) return {error:"pending_unreadable"};
+  const items = await Promise.all(list.map(row=>loadApplicant(env,row)));
+  const failure = items.find(item=>item.error);
+  if(failure) return failure;
+  const entry = items[idx].entry;
+  const matches = matchingDrafts(items.map(item=>item.entry),entry);
+  if(matches[matches.length-1] !== entry) return {error:"pending_replaced"};
+  const ids = new Set(matches.map(x=>x.pid));
+  const rest = list.filter(row=>!ids.has(pendingId(row)));
+  const keys = matches.flatMap(a=>pendingKeys(a,list.some(row=>isTicket(row) && row.ticket===a.pid)));
+  return {entry,rest,keys};
+}
+
 async function handleDropPending(request, env){
   let body; try{ body = await request.json(); }catch(e){ return json(env, { ok:false, error:"bad_request" }, 400); }
   const sess = await verifySession(body && body.session, env);
@@ -1364,17 +1565,10 @@ async function handleDropPending(request, env){
     const idx = list.findIndex(row => pendingId(row) === pid);
     if(idx < 0) return json(env, { ok:false, error:"already_claimed", pid }, 409);
 
-    // 這一筆在 R2 佔用的 key。只有 ref 更新成功之後才拿它去刪。
-    const item = await loadApplicant(env, list[idx]);
-    if(item.error) return json(env, {ok:false, error:item.error}, 502);
-    const usedKeys = isTicket(list[idx]) ? [applicantKey(pid)] : [];
-    const pr = item.entry.photoRefs;
-    if(pr && typeof pr === "object"){
-      for(const r of [pr.image, pr.card].concat(Array.isArray(pr.products) ? pr.products : [])){
-        if(r && typeof r.key === "string" && keyBelongsToPid(r.key, pid)) usedKeys.push(r.key);
-      }
-    }
-    list.splice(idx, 1);
+    const selected = await pendingSelection(env,list,idx);
+    if(selected.error) return json(env,{ok:false,error:selected.error},selected.error === "pending_replaced" ? 409 : 502);
+    const usedKeys = selected.keys;
+    list = selected.rest;
     if(!safePendingIndex(list)) return json(env, {ok:false, error:"pending_migration_required"}, 409);
 
     const baseBlobShas = {};
@@ -1793,9 +1987,9 @@ async function handleClaim(request, env){
     /* ★ 這一筆申請在**這次嘗試**看到的樣子。外層重試會重新讀 _pending.json,
        如果同一個 pid 的內容(姓名、photoRefs…)在兩次嘗試之間被改過,沿用第一次的解析
        結果就會出現「用舊照片建卡、卻去刪新照片」這種混合快照。fail-closed 擋掉。 */
-    const item = await loadApplicant(env, list[idx]);
-    if(item.error) return json(env, {ok:false, error:item.error}, 502);
-    const applicant = item.entry;
+    const selected = await pendingSelection(env,list,idx);
+    if(selected.error) return json(env,{ok:false,error:selected.error},selected.error === "pending_replaced" ? 409 : 502);
+    const applicant = selected.entry;
     const fp = await sha256Hex(new TextEncoder().encode(JSON.stringify(applicant)));
     if(fingerprint && fingerprint !== fp){
       return json(env, { ok:false, error:"pending_changed", pid }, 409);
@@ -1813,19 +2007,11 @@ async function handleClaim(request, env){
     const ph = photo;
     const warnings = (ph.missing || []).map(f => ({ field:f, reason:"missing_at_claim" }))
       .concat(Array.isArray(applicant.photoWarnings) ? applicant.photoWarnings : []);
-    /* 這一筆申請在 R2 佔用的 key。只有 Git ref 更新成功之後才拿它去刪。 */
-    const usedKeys = isTicket(list[idx]) ? [applicantKey(pid)] : [];
-    const prRefs = applicant.photoRefs;
-    if(prRefs && typeof prRefs === "object"){
-      for(const r of [prRefs.image, prRefs.card].concat(Array.isArray(prRefs.products) ? prRefs.products : [])){
-        if(r && keyBelongsToPid(r.key, pid)) usedKeys.push(r.key);
-      }
-    }
-
+    const usedKeys = selected.keys;
     const files = ph.files.slice();
     const member = applicantToMember(applicant, memberId, ph.names, warnings);
     groupBody.members.push(member);
-    list.splice(idx, 1);
+    list = selected.rest;
     if(!safePendingIndex(list)) return json(env, {ok:false, error:"pending_migration_required"}, 409);
 
     const enc = new TextEncoder();

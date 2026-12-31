@@ -516,6 +516,23 @@
     });
   }
   function showDraftBanner(on){ draftBanner.classList.toggle("show", !!on); }
+  // 別的分頁可能在接手前寫入過草稿。只清除此分頁已讀取或剛寫入的原版本。
+  let ownedDraft = null;
+  function clearIdenticalDraft(){
+    if(isViewer() || !draftOwner || !draftMatchesLive()) return false;
+    clearTimeout(saveTimer);
+    if(!tabIsSecondary && ownedDraft !== null){
+      try{
+        if(draftStore().getItem(draftKey()) === ownedDraft) draftStore().removeItem(draftKey());
+      }catch(e){}
+    }
+    dirty = false;
+    hasDraft = false;
+    ownedDraft = null;
+    showDraftBanner(false);
+    saveState.textContent = "與網站資料相同";
+    return true;
+  }
   /* 唯讀帳號不留草稿。除了「本來就沒東西可存」之外還有一個實際理由:草稿的鍵對
      非組長一律是 "all",同一台電腦上唯讀帳號與總管理員會共用同一份 —— 唯讀帳號
      會載到別人還沒發布的內容,自己的暫存也會反過來污染對方。 */
@@ -527,6 +544,7 @@
       saveState.textContent = "⚠ 另一個分頁開著同一份後台，這裡不自動儲存草稿（避免互相覆蓋）";
       return;
     }
+    if(clearIdenticalDraft()){ renderDash(); return "unchanged"; }
     try{
       /* 連 baseHashes 與 loadedBody 一起存。只存資料的話,下次開頁面的流程是
          「先載線上最新版(拿到新的雜湊)→ 再用舊草稿蓋掉資料」,發布時送出的就變成
@@ -535,13 +553,15 @@
       /* unmergeable / conflicts:這幾個路徑的「來源版本」已經不在 loadedBody 裡了(那裡現在
          是線上值),只有這兩份清單記得它們還沒解決。分組檔的衝突不存:能合併的已經合併掉了,
          合併不了的在 unmergeable 裡。 */
-      draftStore().setItem(draftKey(), JSON.stringify({
+      const stored = JSON.stringify({
         savedAt: Date.now(), data: DATA, moved: movedFrom,
         baseHashes: baseHashes, loadedBody: loadedBody, sentBody: sentBody,
         unmergeable: [...unmergeablePaths],
         conflicts: [...conflictPaths].filter(p => p === INDEX_PATH),
         mergeNotice: mergeNotice,
-      }));
+      });
+      draftStore().setItem(draftKey(), stored);
+      ownedDraft = stored;
       saveState.textContent = (keepDraft ? "已儲存於私人裝置 " : "已暫存於此分頁 ") + new Date().toLocaleTimeString("zh-Hant",{hour:"2-digit",minute:"2-digit"});
       showDraftBanner(true);
       dirty = false;
@@ -560,7 +580,10 @@
             "請關掉另一個分頁再存一次，或直接按「發布到網站」。", { warn:true, duration:11000 });
       return;
     }
-    saveDraft();   // 立即寫入瀏覽器草稿
+    if(saveDraft() === "unchanged"){
+      toast("與網站資料相同，沒有需要暫存的修改");
+      return;
+    }
     toast(keepDraft ? "已暫存到這台裝置（尚未發布到網站）" : "已暫存在此分頁，關閉前請發布或下載備份");
   }
 
@@ -568,6 +591,7 @@
      草稿跟線上對不起來時(這段期間有人發布過)不再整份照搬:能合併的組只把使用者真的改過的
      地方套到最新資料上,合併不了的組鎖住不准發布。見 mergeStaleDraft。 */
   function tryLoadDraft(){
+    ownedDraft = null;
     if(isViewer()) return;   // 唯讀帳號一律看線上的真實資料,不吃任何草稿(見 saveDraft)
     let raw;
     try{
@@ -586,6 +610,7 @@
     if(!raw) return;
     let parsed; try{ parsed = JSON.parse(raw); }catch(e){ return; }
     if(!parsed || !Array.isArray(parsed.data) || !parsed.data.length) return;
+    ownedDraft = raw;
     /* 先留住 loadData() 剛抓到的線上實況 —— 下面會被草稿蓋掉,但 reconcileWithLive()
        需要拿它跟「上次送出去的內容」比對,才認得出「其實已經發布成功了」;
        合併舊草稿也需要它(線上那一份分組與待認領清單)。 */
@@ -648,17 +673,10 @@
     if(!DATA.some(g => g.id === selected)) selected = DATA.length ? DATA[0].id : null;
     hasDraft = true;
 
-    if(merged){
-      /* 合併完的結果跟線上完全一樣(草稿其實沒改什麼):這份草稿已經沒有用了,清掉 ——
-         否則橫幅會一直說「有尚未發布的變更」,而認領、救回等功能也會因此被擋住。 */
-      if(draftMatchesLive()){
-        hasDraft = false;
-        if(mergeNotice === merged) merged.cleared = true;
-        if(!tabIsSecondary){ try{ draftStore().removeItem(draftKey()); }catch(e){} }
-      }else{
-        saveDraft();       // 新的來源版本 = 線上;下次開頁面不會再合併一次
-      }
-    }
+    // 即使來源版本從未變動，舊版的手動暫存仍可能留下完全相同的草稿。
+    if(clearIdenticalDraft()){
+      if(merged && mergeNotice === merged) merged.cleared = true;
+    }else if(merged) saveDraft();
   }
 
   /* 草稿跟線上對不起來時,逐組三方合併。草稿跟線上本來就一致時回傳 null(什麼都沒做);
@@ -751,10 +769,12 @@
     return report;
   }
 
-  /* 手上的資料跟線上一模一樣(不算照片轉檔):分組內容、待認領區、分會結構都沒有差異,
-     也沒有還沒解決的衝突。跟 buildPublishPayload 用同一套比法。 */
+  /* 跟 buildPublishPayload 用同一套比法。私有待認領清單不進本機草稿。
+     有換組、衝突、未確認送出紀錄或資料讀取不完整時，一律保留。 */
   function draftMatchesLive(){
-    if(conflictPaths.size || unmergeablePaths.size) return false;
+    if(conflictPaths.size || unmergeablePaths.size || Object.keys(movedFrom).length || Object.keys(sentBody).length) return false;
+    if(!DATA.length || !Array.isArray(INDEX) || DATA.length !== wantedEntries(INDEX).length ||
+       new Set(DATA.map(g=>g.id)).size !== DATA.length) return false;
     for(const g of DATA){
       if(serializeBody(groupBody(g)) !== loadedBody[dataPathOf(g.code)]) return false;
     }
@@ -798,6 +818,7 @@
     conflictPaths.clear(); conflictMupd.clear(); unmergeablePaths.clear();
     mergeNotice = null; renderMergeNotice();
     try{ draftStore().removeItem(draftKey()); }catch(e){}
+    ownedDraft = null;
     loadData().then(() => {
       showDraftBanner(false);
       renderAll(); validate(); toast("已捨棄變更，已重新載入目前線上的內容");
@@ -2081,6 +2102,7 @@
     clearTimeout(saveTimer);
     if(dirty && draftOwner) saveDraft();
     if(manual && !keepDraft){ try{ sessionStorage.removeItem(draftKey()); }catch(e){} }
+    ownedDraft = null;
     dirty = false; hasDraft = false;
     byId("lock-local-draft").checked = false;
     clearSession();
@@ -2435,7 +2457,7 @@
   }
 
   async function publish(){
-    if(publishing) return false;
+    if(publishing || pendingBusy) return false;
     /* 唯讀帳號:這裡先擋下來,只是為了給一句看得懂的話。
        就算把這幾行刪掉,Worker 也會回 read_only —— 權限不是靠這裡守的。 */
     if(isViewer()){
@@ -2476,6 +2498,7 @@
       const photoConsentConfirmed = hasNewPhotos && confirm(publicNotice + "\n\n已完成確認，要發布這批照片嗎？");
       if(hasNewPhotos && !photoConsentConfirmed) return false;
       if(!payload.files.length){
+        clearIdenticalDraft();
         toast("沒有偵測到任何變更，不需要發布");
         return false;
       }
@@ -2577,6 +2600,7 @@
         for(const k of Object.keys(sentBody)) delete sentBody[k];   // 全部確認成功,復原線索用不到了
         movedFrom = {};                                            // 線上已經是新 id,對照用不到了
         try{ draftStore().removeItem(draftKey()); }catch(e){}
+        ownedDraft = null;
         showDraftBanner(false);
         hidePermBanner();
         ok = true;
@@ -2681,7 +2705,7 @@
   /* ---------- leave-to-site guard ---------- */
   // 有「尚未發布」的變更＝草稿橫幅正顯示，或剛改完還沒自動存進草稿
   function hasUnpublishedChanges(){
-    return dirty || byId("draft-banner").classList.contains("show");
+    return (dirty || byId("draft-banner").classList.contains("show")) && !clearIdenticalDraft();
   }
   function leaveToSite(){ window.location.href = "index.html"; }
   function closeLeaveModal(){ byId("leave-modal").hidden = true; }
@@ -3161,6 +3185,60 @@
   let pendingNudged = "";
   let pendingNudgeTimer = null;
 
+  // 只呈現伺服器算出的數量與是否相同，不把原始碼、舊內容或雜湊帶進瀏覽器儲存。
+  function pendingQuality(a,count){
+    const q = a.quality;
+    if(!q) return "";
+    const labels = {name:"姓名",company:"公司",title:"專業別",services:"服務項目",targets:"適合引薦",
+      have:"我有",want:"我要",tagline:"標語",business_items:"營業項目",website:"網站",image:"形象照",card:"名片"};
+    const num = n => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString("zh-TW") : "—";
+    const sizes = (x,y) => num(x) + " → " + num(y) + " 位元組";
+    const state = q.checked ? (count ? num(count) + " 張照片已檢查" : "本次未附照片") : "舊版收件，認領時重新檢查照片";
+    if(q.versions < 2 || !Array.isArray(q.fields)){
+      return '<div class="pend-quality">' + state + '</div>';
+    }
+    const shown = q.fields.slice(0,17).filter(r=>r && (r.beforeBytes || r.bytes));
+    const rows = shown.sort((x,y)=>Number(x.same)-Number(y.same)).map(r=>{
+      const product = /^product\[([0-4])\]$/.exec(r.field);
+      const title = product ? "商品照 " + (Number(product[1])+1) : Object.hasOwn(labels,r.field) ? labels[r.field] : "";
+      if(!title) return "";
+      const text = Number.isSafeInteger(r.chars);
+      const mark = r.same ? "相同" : !r.beforeBytes ? "新增" : !r.bytes ? "移除" : "不同";
+      let desc = text ? num(r.beforeChars)+" 字 → "+num(r.chars)+" 字，" : "";
+      desc += sizes(r.beforeBytes,r.bytes);
+      if(!text && typeof r.originalSame === "boolean"){
+        desc = "名錄圖 " + desc + (r.fileSame ? " 相同" : " 不同") +
+          "。原檔 " + sizes(r.beforeOriginalBytes,r.originalBytes) + (r.originalSame ? " 相同" : " 不同");
+      }
+      return '<li class="' + (r.same ? "" : "changed") + '"><b>' + esc(title) + '</b> ' +
+        '<span>' + esc(desc) + '</span> <strong>' + mark + '</strong></li>';
+    }).join("");
+    const summary = q.same ? "與第一版相同" : "與第一版有 " + num(q.fields.filter(r=>!r.same).length) + " 欄不同";
+    return '<div class="pend-quality"><div>已保留最新一份 · '+state+'</div>' +
+      '<details><summary>共 '+num(q.versions)+' 份 · '+summary+'</summary>' +
+      '<p>第一版 → 最新版。照片依檔案內容比對，原檔資料不足時只比對名錄圖。</p>' +
+      '<ul>'+rows+'</ul></details></div>';
+  }
+
+  // 認領、刪除都會重新載入資料。交易途中避免連點及新編輯被重載覆蓋。
+  let pendingBusy = false;
+  async function runPendingAction(action){
+    if(pendingBusy || syncing || publishing) return;
+    pendingBusy = true;
+    const controls = document.querySelectorAll("#pending-list [data-claim],#pending-list [data-drop],#pending-list [data-pick]");
+    controls.forEach(el=>{ el.disabled = true; });
+    const areas = [...document.querySelectorAll(".adm-wrap,.adm-actions")].filter(el=>!el.inert);
+    areas.forEach(el=>{ el.inert = true; });
+    try{ await action(); }
+    catch(e){
+      toast("暫時無法核對結果，請重新整理並查看名錄和待認領清單，確認前請勿重送。",{warn:true,duration:11000});
+    }finally{
+      pendingBusy = false;
+      controls.forEach(el=>{ el.disabled = false; });
+      areas.forEach(el=>{ el.inert = false; });
+    }
+  }
+
   function renderPending(){
     const wrap = byId("pending-wrap"), list = byId("pending-list"), sub = byId("pending-sub");
     const notice = byId("pending-notice");
@@ -3217,14 +3295,18 @@
     }
 
     const groups = visibleGroups();
+    const pendingText = v => Array.isArray(v) ? v.join("、") : typeof v === "string" ? v : "";
     list.innerHTML = PENDING.map(a => {
       const meta = [
         a.title && "行業：" + a.title,
         a.company && "公司：" + a.company,
-        (a.services || []).length && "服務：" + a.services.join("、"),
-        (a.targets || []).length && "適合引薦：" + a.targets.join("、"),
-        (a.have || []).length && "我有：" + a.have.join("、"),
-        (a.want || []).length && "我要：" + a.want.join("、"),
+        (a.services || []).length && "服務　" + pendingText(a.services),
+        (a.targets || []).length && "適合引薦　" + pendingText(a.targets),
+        (a.have || []).length && "我有　" + pendingText(a.have),
+        (a.want || []).length && "我要　" + pendingText(a.want),
+        (a.tagline || []).length && "自我介紹　" + pendingText(a.tagline),
+        a.business_items && "營業項目　" + a.business_items,
+        a.website && "網站　" + a.website,
       ].filter(Boolean).map(esc).join("<br>");
       const inline = pendingInlinePhoto(a);
       const count = pendingPhotoCount(a);
@@ -3244,6 +3326,7 @@
           '<div class="pend-name">' + esc(a.name || "(未填姓名)") + '</div>' +
           (meta ? '<div class="pend-meta">' + meta + '</div>' : "") +
           '<div class="pend-at">申請時間：' + esc(fmtStamp(a.at, true) || "—") + '</div>' +
+          pendingQuality(a,count) +
           (count ? '<button class="pend-more" type="button" data-zoom="' + esc(a.pid) + '">' +
                    '🔍 查看照片（' + count + '）</button>' : "") +
           /* 收件時就有問題的照片(例如 Drive 拿不到縮圖)。醒目但不擋住其他操作 ——
@@ -3273,11 +3356,11 @@
           const sel = list.querySelector('[data-pick="' + cssq(pid) + '"]');
           gid = sel && sel.value;
         }
-        claimPending(pid, gid);
+        runPendingAction(()=>claimPending(pid,gid));
       };
     });
     list.querySelectorAll("[data-drop]").forEach(btn => {
-      btn.onclick = () => dropPending(btn.dataset.drop);
+      btn.onclick = () => runPendingAction(()=>dropPending(btn.dataset.drop));
     });
     list.querySelectorAll("[data-zoom]").forEach(el => {
       el.onclick = () => openPendingPhotos(el.dataset.zoom);
@@ -3349,7 +3432,8 @@
       return;
     }
     const name = PENDING[i].name || "新夥伴";
-    const photoConsentConfirmed = confirm(publicNotice + "\n\n認領後會直接上線。確定要公開「" + name + "」的資料嗎？");
+    const destination = [g.code,g.name].filter(Boolean).join("・");
+    const photoConsentConfirmed = confirm(publicNotice + "\n\n認領後會直接上線。確定要將「" + name + "」加入「" + destination + "」並公開資料嗎？");
     if(!photoConsentConfirmed) return;
     toast("認領中…");
     let res = await workerFetch("/claim", { session, pid, group: g.code, photoConsentConfirmed });
@@ -3382,9 +3466,21 @@
             `。已標記為「資料需確認」，請確認資料後再發布一次。`, { duration: 9000 });
       return;
     }
-    if(res.error === "already_claimed"){
+    if(["already_claimed","pending_changed","pending_replaced","pending_record_missing"].includes(res.error)){
+      const previous = PENDING[i];
       await loadData(); resetHistory(); renderAll();
-      toast(`「${name}」已經被其他組長認領走了，清單已更新。`, { warn:true, duration: 8000 });
+      // 確認同一位另送新版、目標小組也沒換代號，才保留原先選擇。公開同意仍要重問。
+      if(!isLeader() && DATA.some(group=>group.id===gid && group.code===g.code)){
+        const matches = PENDING.filter(next=>["name","company","title"].every(k=>
+          typeof previous[k] === "string" && previous[k].trim() &&
+          typeof next[k] === "string" && previous[k].trim().normalize("NFC") === next[k].trim().normalize("NFC")));
+        if(matches.length===1){
+          const picker = document.querySelector('#pending-list [data-pick="' + cssq(matches[0].pid) + '"]');
+          if(picker) picker.value = gid;
+        }
+      }
+      toast("原申請已更新或已被處理，清單已重讀。若仍有待認領申請，請核對最新版和本人同意後再認領。",
+        {warn:true,duration:11000});
       return;
     }
     if(res.error === "group_renamed"){
@@ -3407,7 +3503,7 @@
       toast("登入逾時，請重新輸入密碼後再認領一次", { warn:true, duration: 6000 });
       return;
     }
-    toast("認領沒有成功（" + (res.error || "未知錯誤") + "），資料沒有被改動，請稍後再試。",
+    toast("無法確認認領結果（" + (res.error || "未知錯誤") + "），請先重整頁面核對名錄與待認領清單，避免重複送出。",
           { warn:true, duration: 8000 });
   }
   /* ★ 刪申請改成伺服器端交易,與認領一致。
@@ -3439,9 +3535,9 @@
       toast("已刪除「" + (a.name || "這筆申請") + "」，照片也一併清掉了。", { duration:7000 });
       return;
     }
-    if(res.error === "already_claimed"){
+    if(["already_claimed","pending_changed","pending_replaced","pending_record_missing"].includes(res.error)){
       await loadData(); resetHistory(); renderAll();
-      toast("這筆申請已經被別人處理掉了，清單已更新。", { warn:true, duration:7000 });
+      toast("這筆申請已更新或已被處理，請核對最新版。", { warn:true, duration:7000 });
       return;
     }
     toast("刪除沒有成功（" + (res.error || "未知錯誤") + "），資料沒有被改動，請稍後再試。",

@@ -1346,7 +1346,8 @@ hr("㉓ 載入舊草稿(tryLoadDraft):只寫上真的改過的地方,合併不�
     return m ? m[0] : "";
   };
   const constSrc = (s, name) => (new RegExp("^[ \\t]*const " + name + " = [^\\n]*;$", "m").exec(s) || [""])[0];
-  const FNS = ["groupBody", "tryLoadDraft", "reconcileWithLive", "mergeStaleDraft", "draftMatchesLive", "staleBlockedPaths"];
+  const FNS = ["groupBody", "tryLoadDraft", "reconcileWithLive", "mergeStaleDraft", "draftMatchesLive", "staleBlockedPaths",
+               "wantedEntries", "clearIdenticalDraft"];
   const CONSTS = ["clone", "dataPathOf", "DATA_PATH_RE", "PENDING_PATH", "INDEX_PATH", "isGroupPath", "GROUP_BODY_KEYS", "serializeBody"];
   const missing = FNS.filter(n => !fnSrc(asrc, n)).concat(CONSTS.filter(n => !constSrc(asrc, n)));
   chk("admin.js 切得出要測的函式", !missing.length, missing.length ? "缺 " + missing.join("、") : "");
@@ -1381,6 +1382,8 @@ hr("㉓ 載入舊草稿(tryLoadDraft):只寫上真的改過的地方,合併不�
     const c = {
       AdminLogic: L, localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) },
       draftKey: () => "k", draftStore: () => c.localStorage, keepDraft:false, isViewer: () => false, isLeader: () => false, tabIsSecondary: false,
+      INDEX:o.live.index, myGroupCode:()=>"", draftOwner:"demo", ownedDraft:null, saveTimer:null, clearTimeout, saveState:{},
+      showDraftBanner(on){ c.banner=on; },
       DATA: o.live.index.map(e => Object.assign({ code:e.code, name:e.name, id:e.id }, JSON.parse(JSON.stringify(o.live.groups[e.code])))),
       PENDING: JSON.parse(JSON.stringify(o.live.pending)),
       baseHashes: hashOf("h", liveFiles), loadedBody: Object.assign({}, liveFiles), baseBlobShas: {},
@@ -1409,6 +1412,21 @@ hr("㉓ 載入舊草稿(tryLoadDraft):只寫上真的改過的地方,合併不�
   const AUGUST = { index: INDEX, groups: { A1: augGroup(), B2: bGroup() }, pending: PEND };
   const liveB2 = bGroup(); liveB2.members.push(mem("g7_m2", "李四"));
   const OCTOBER = { index: INDEX, groups: { A1: octGroup(), B2: liveB2 }, pending: [] };   // 申請人甲 9 月被認領走了
+
+  {
+    const c = makeCtx({base:OCTOBER,live:OCTOBER});
+    c.tryLoadDraft();
+    chk("同版暫存且內容全相同，解除認領阻擋",!c.hasDraft && !c.store.has("k") && c.banner===false);
+    const other = makeCtx({base:OCTOBER, live:OCTOBER});
+    let swapped=false;
+    other.localStorage.getItem=k=>{
+      if(swapped)other.store.set(k,"另一分頁的修改");
+      swapped=true;
+      return other.store.get(k);
+    };
+    other.tryLoadDraft();
+    chk("相同暫存由別的分頁更新後，不覆蓋或刪除別人的草稿",other.store.get("k")==="另一分頁的修改");
+  }
 
   {
     const c = makeCtx({ base: AUGUST, live: OCTOBER });
