@@ -401,7 +401,11 @@ function makeUpd(opts = {}) {
   const mkBlob = f => ({
     getContentType: () => f.mime,
     getBytes: () => Array.from(f.bytes),
-    getAs: t => { if (!/^image\//.test(f.mime)) throw new Error("Converting from " + f.mime + " to " + t + " is not supported."); return mkBlob({ mime: t, bytes: f.bytes }); },
+    getAs: t => {
+      if (f.convert) return mkBlob(f.convert(t));
+      if (!/^image\//.test(f.mime)) throw new Error("無法轉換非圖片檔案");
+      return mkBlob({ mime: t, bytes: f.bytes });
+    },
   });
   const DRIVE_META = "https://www.googleapis.com/drive/v3/files/", THUMB = "https://lh3.googleusercontent.test/thumb/";
   const propsSvc = {
@@ -435,7 +439,8 @@ function makeUpd(opts = {}) {
       getFileById: id => {
         const f = st.drive.get(String(id));
         if (!f) throw new Error("Exception: No item with the given ID could be found, or you do not have permission to access it.");
-        return { getBlob: () => mkBlob(f), getName: () => id + ".jpg", getSize: () => f.bytes.length, getMimeType: () => f.mime };
+        return { getBlob: () => mkBlob(f), getName: () => id + ".jpg", getSize: () => f.bytes.length, getMimeType: () => f.mime,
+          getThumbnail: () => f.nativeThumb ? mkBlob(f.nativeThumb) : null };
       },
     },
     LockService: { getScriptLock: () => {
@@ -466,7 +471,8 @@ function makeUpd(opts = {}) {
       }
       if (url.startsWith(THUMB)) {
         const m = /^([^=]+)=w(\d+)$/.exec(url.slice(THUMB.length)), f = m && st.drive.get(decodeURIComponent(m[1]));
-        return f ? resp(200, "", mkBlob(f)) : resp(404, "");
+        const thumb = f?.thumbnail ? f.thumbnail(Number(m[2])) : f;
+        return thumb ? resp(200, "", mkBlob(thumb)) : resp(404, "");
       }
       if (url.startsWith("https://drive.google.com/thumbnail")) return resp(404, "");
       if (url.startsWith(SITE)) {
@@ -587,6 +593,59 @@ function putPhoto(env, id, o = {}) {
   return f;
 }
 const dataUrlOf = f => "data:" + f.mime + ";base64," + Buffer.from(f.bytes).toString("base64");
+
+console.log("新夥伴照片：大 PNG、縮圖備援、五張完整送件與隱私");
+{
+  const png = n => ({ mime: "image/png", bytes: Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(n - 8, 1)]) });
+  const jpeg = (id, n) => ({ mime: "image/jpeg", bytes: jpegOf(id, n - 8) });
+  const limit = 190 * 1024;
+  function intake(photo) {
+    const env = makeUpd(), st = env.__st, posts = [];
+    const id = "PRIVATE_FILE_MARKER", name = "收件測試代號";
+    st.drive.set(id, photo);
+    const others = ["c", "one", "two", "three"].map(k => dataUrlOf(putPhoto(env,k)));
+    st.relay = (url, options) => {
+      if (url === RELAY + "/ping") return [200, {ok:true, caps:{privatePending:true}}];
+      if (url !== RELAY + "/intake" || options.followRedirects !== false) throw Error("不該連到其他服務");
+      posts.push(JSON.parse(options.payload));
+      return [200, {ok:true, photos:5, pending:1, warnings:[]}];
+    };
+    env.onNewMemberSubmit(fakeEvent({"姓名":name, "形象照":[id], "名片照片":["c"], "商品照片":["one","two","three"]}));
+    return {posts, logs:logText(env), others, name};
+  }
+  const large = png(535 * 1024), converted = jpeg("portrait", 121 * 1024);
+  const convert = t => { if (t !== "image/jpeg") throw Error("轉檔類型不對"); return converted; };
+  for (const noThumb of [true, false]) {
+    const r = intake({...large, noThumb, convert});
+    const a = r.posts[0]?.applicant;
+    ok((noThumb ? "沒有縮圖" : "縮圖也是大 PNG") + "時，轉 JPEG 後完整轉送五張一次",
+      r.posts.length === 1 && a.name === r.name && a.image === dataUrlOf(converted) &&
+      a.card === r.others[0] && JSON.stringify(a.products) === JSON.stringify(r.others.slice(1)) &&
+      !r.posts[0].allowMissingPhotos);
+    ok("轉圖紀錄沒有檔案識別碼、申請人或圖檔內容", !/PRIVATE_FILE_MARKER|收件測試代號|data:image/.test(r.logs));
+  }
+  const within = png(limit);
+  ok("恰好達上限的 PNG 保留原格式及內容", intake({...within, convert}).posts[0]?.applicant.image === dataUrlOf(within));
+  const medium = jpeg("medium", 109 * 1024);
+  const largeJpeg = jpeg("large", limit + 1);
+  const r1 = intake({...large, convert, thumbnail: width => width >= 900 ? largeJpeg : medium});
+  ok("較大的 JPEG 縮圖超限時使用下一級合格縮圖", r1.posts[0]?.applicant.image === dataUrlOf(medium));
+  const r2 = intake({...largeJpeg, thumbnail: width => width >= 500 ? largeJpeg : medium});
+  ok("原有三種寬度都超限，仍可取得較小的合格縮圖", r2.posts[0]?.applicant.image === dataUrlOf(medium));
+  const failed = {...large, noThumb:true, convert:()=>{throw Error("PRIVATE_FILE_MARKER");}};
+  ok("指定尺寸與轉檔都失敗，仍可從 Drive 取得內建縮圖",
+    intake({...failed, nativeThumb:medium}).posts[0]?.applicant.image === dataUrlOf(medium));
+  const missing = intake(failed), oversized = intake({...large, convert:()=>largeJpeg});
+  ok("縮圖取不到或縮圖也超過上限時能分辨原因，紀錄不洩漏原檔位置",
+    missing.logs.includes("未取得縮圖") && oversized.logs.includes("縮圖超限") &&
+    !/PRIVATE_FILE_MARKER/.test(missing.logs + oversized.logs));
+  ok("每條路都失敗時整筆停止，不能少傳一張", !missing.posts.length && !oversized.posts.length);
+  for (const [reason,bad] of [["空白",{mime:"image/jpeg",bytes:Buffer.alloc(0)}],
+      ["非圖片",{...medium,mime:"text/html"}], ["只有 JPEG 標籤",{mime:"image/jpeg",bytes:Buffer.from("invalid")}]]) {
+    ok("轉檔結果" + reason + "時不送出", !intake({...failed, convert:()=>bad}).posts.length);
+  }
+}
 
 console.log("⑮ createMemberUpdateForm:讀不到名錄 → 在 FormApp.create 之前就停下,不寫任何屬性");
 {
@@ -1754,6 +1813,32 @@ await (async () => {
     return { out, sent, replies, alike: alike && i === sent.length };
   };
   const postedBody = r => { const s = r.sent.find(x => x.url.endsWith("/member-update")); return s ? JSON.parse(s.o.payload) : null; };
+
+  // 單筆補送使用與一般新夥伴相同的轉檔與請求內容。準備階段不可有寄信或收件副作用。
+  {
+    const env = makeUpd({props:{PHOTO_ARCHIVE_FOLDER_ID:"archive"}});
+    const st = env.__st, marker = "私有收件測試";
+    const portrait = jpegOf("jpeg", 110 * 1024);
+    st.drive.set("photo", {mime:"image/png", bytes:Buffer.alloc(535 * 1024), noThumb:true,
+      convert:()=>({mime:"image/jpeg", bytes:portrait})});
+    for (const id of ["card","item1","item2","item3"]) putPhoto(env,id);
+    const response = fakeEvent({"姓名":marker, "行業／職稱":"測試",
+      "形象照":["photo"], "名片照片":["card"], "商品照片":["item1","item2","item3"]}).response;
+    const prep = env.prepareNewMember_(response);
+    ok("預檢五張後不寄信、不送件", !prep.photoFails.length && !st.sent.length &&
+       !st.fetches.some(url => url.startsWith(RELAY)) && !logText(env).includes(marker));
+    const r = await viaWorker(env, () => env.parseRelayResponse_(env.postNewMember_(RELAY,SECRET,prep.applicant)));
+    const result = r.out.out;
+    const index = JSON.parse(gh.files().get("data/_pending.json"));
+    const stored = r2.peekJson("applicants/v1/" + result?.pid + ".json");
+    const refs = stored?.photoRefs;
+    ok("轉檔後真實 Worker 接受五張，補送不觸發通知或重送", r.alike && r.sent.length === 1 &&
+      r.out.status === 200 && result?.ok && result.photos === 5 && !result.warnings.length && !st.sent.length);
+    ok("公開索引只有隨機票號，私有資料含形象照、名片和三張商品照",
+      /^p_[0-9a-f]{32}$/.test(result?.pid) && same(index,[{ticket:result.pid}]) &&
+      stored?.name === marker && refs?.image?.mime === "image/jpeg" && refs.image.bytes === portrait.length &&
+      refs.card && refs.products.length === 3 && [refs.image,refs.card,...refs.products].every(x=>r2.keys().includes(x.key)));
+  }
 
   // ── checkMemberUpdateForm 對真正的 Worker
   {
