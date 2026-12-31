@@ -1139,6 +1139,7 @@ async function measureDraft(a, raw = a, originals = {}){
   const refs = a.photoRefs || {};
   const add = (key,ref) => {
     if(!ref) return;
+    /** @type {{bytes:number,hash:string,mime:string,originalBytes?:number,originalHash?:string}} */
     const m = out[key] = {bytes:ref.bytes, hash:ref.sha256, mime:ref.mime};
     const orig = originals?.[key];
     if(Number.isSafeInteger(orig?.bytes) && orig.bytes > 0 && typeof orig.sha256 === "string" && SHA256_RE.test(orig.sha256)){
@@ -2283,6 +2284,7 @@ function canPublishImage(path, b){
 // 不解壓、不重編影像區塊，也不嘗試補齊損毀的內容。修改後再走一次一般發布檢查。
 async function preparePendingImage(bytes, mime, sha256){
   const path = "check." + imgExtOf(mime);
+  /** @type {Uint8Array | undefined} */
   let dst, pos = 0, start = 0;
   const skip = (a, b) => {
     if(!dst) dst = new Uint8Array(bytes.length);
