@@ -54,7 +54,8 @@ const tinyPhoto = seed => {
   return "data:image/jpeg;base64," + jpegFixture(b).toString("base64");
 };
 const worstCaseApplicant = seed => ({
-  name: 中(80), title: 中(80), company: 中(120),
+  // 把最後兩字換為不同的漢字，長度仍為 120 個三位元組字元，模擬 30 家不同公司。
+  name: 中(80), title: 中(80), company: 中(118)+String.fromCharCode(0x4e00+seed.charCodeAt(0),0x4f00+(Number(seed.slice(1))||0)),
   business_items: 中(400),
   website: "https://" + "a".repeat(292),
   services: Array.from({length:12}, () => 中(400)),
@@ -135,6 +136,9 @@ hr("④ ★ 滿載狀態下的認領(只進不出死鎖的反面驗證)");
   chk("前置條件:已經滿載", before.length === MAX_PENDING);
   const full = await (await post(env, "/intake", { secret:"s3cret", applicant: worstCaseApplicant("x") })).json();
   chk("滿載時新申請被擋", full.error === "pending_full");
+  const renew = await (await post(env, "/intake", {secret:"s3cret",applicant:worstCaseApplicant("f2")})).json();
+  chk("滿載時同一人仍可更新，保留 30 份完整資料",renew.ok && renew.replaced===1 &&
+    renew.pending===MAX_PENDING && !r2.objects.has("applicants/v1/"+before[1].pid+".json"));
 
   const sLeader = await W.makeSession("x".repeat(48), { name:"a1", role:"leader", group:"A1" }, "fixture");
   const r = await (await post(env, "/claim", { session:sLeader, pid: before[0].pid, photoConsentConfirmed:true })).json();

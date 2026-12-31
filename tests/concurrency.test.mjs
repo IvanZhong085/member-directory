@@ -311,5 +311,90 @@ hr("⑭ 同時送出兩組照片，確認僅對當次發布有效");
   chk("同一位管理員重試時仍要確認",(await (await post("/publish",old)).json()).error === "photo_consent_required");
 }
 
+hr("⑮ 兩份同人表單同時寫入，同組或跨組認領都只能取最新版一次");
+{
+  const files=base(); files["data/_pending.json"]="[]\n";
+  const gh=new FakeGitHub(files);
+  ENV.PENDING_IMAGES=new FakeR2();
+  const draft=(seconds,detail)=>post("/intake",{secret:ENV.INTAKE_SECRET,submittedAt:Date.UTC(2026,0,1,0,0,seconds),
+    applicant:{name:"合成夥伴",company:"測試公司",title:"樣本業",services:detail,
+      image:"data:image/jpeg;base64,"+enc(jpegFixture(Buffer.alloc(128,seconds)))}}).then(r=>r.json());
+  let release, arrivals=0;
+  const gate=new Promise(resolve=>{release=resolve});
+  gh.install({before:async (url,method)=>{
+    if(method==="PUT" && url.includes("_pending.json")){
+      if(++arrivals===2) release();
+      await gate;
+    }
+  }});
+  const [a,b]=await Promise.all([draft(1,"第一份"),draft(2,"第二份")]);
+  const index=JSON.parse(gh.files().get("data/_pending.json"));
+  chk("併發收件只留下真正後送的版本",a.ok && b.ok && index.length===1 && index[0].ticket===b.pid);
+  chk("只保留新版私有文字與一張照片",ENV.PENDING_IMAGES.keys().length===2);
+  const [claimA,claimB]=await Promise.all([sLeaderA,sLeaderB].map(session=>post("/claim",{session,pid:b.pid,photoConsentConfirmed:true}).then(r=>r.json())));
+  const members=["a1","b1"].flatMap(group=>JSON.parse(gh.files().get("data/"+group+".json")).members);
+  chk("兩組搶認領也只發佈一份，文字及照片都是最新版",Number(claimA.ok)+Number(claimB.ok)===1 &&
+      members.length===1 && members[0].services[0]==="第二份" &&
+      Buffer.from(gh.files().get("images/"+members[0].image)).equals(jpegFixture(Buffer.alloc(128,2))));
+}
+
+hr("⑯ 組長按認領的瞬間有新版送達，舊同意不得套到新稿");
+{
+  const files=base(); files["data/_pending.json"]="[]\n";
+  const gh=new FakeGitHub(files);gh.install(); ENV.PENDING_IMAGES=new FakeR2();
+  const submit=async seconds=>(await post("/intake",{secret:ENV.INTAKE_SECRET,submittedAt:Date.UTC(2026,0,1,0,0,seconds),
+    applicant:{name:"試填夥伴",company:"範例公司",title:"測試職業",services:"第"+seconds+"版"}})).json();
+  const first=await submit(1);
+  let replacement;
+  gh.hooks.before=async (url,method)=>{
+    if(!replacement && method==="PATCH" && url.includes("/git/refs/")) replacement=await submit(2);
+  };
+  const lost=await (await post("/claim",{session:sLeaderA,pid:first.pid})).json();
+  chk("原認領停止，未公開舊稿或代為同意新稿",!lost.ok && replacement?.ok &&
+      JSON.parse(gh.files().get("data/a1.json")).members.length===0);
+  const next=await (await post("/claim",{session:sLeaderA,pid:replacement.pid})).json();
+  const members=JSON.parse(gh.files().get("data/a1.json")).members;
+  chk("重新看過新版就能加入原組一次",next.ok && members.length===1 && members[0].services[0]==="第2版" &&
+    JSON.parse(gh.files().get("data/_pending.json")).length===0);
+}
+
+hr("⑰ 新稿即將取代舊稿時，原稿已經認領");
+{
+  const files=base(); files["data/_pending.json"]="[]\n";
+  const gh=new FakeGitHub(files);gh.install(); ENV.PENDING_IMAGES=new FakeR2();
+  const submit=async seconds=>(await post("/intake",{secret:ENV.INTAKE_SECRET,submittedAt:Date.UTC(2026,0,1,0,0,seconds),
+    applicant:{name:"試填夥伴",company:"同一企業",title:"測試專業",services:"第"+seconds+"版"}})).json();
+  const old=await submit(1);
+  let confirmed;
+  gh.hooks.before=async (url,method)=>{
+    if(method==="PUT" && url.includes("_pending.json")){
+      gh.hooks.before=null;
+      confirmed=await (await post("/claim",{session:sLeaderA,pid:old.pid})).json();
+    }
+  };
+  const late=await submit(2);
+  const members=JSON.parse(gh.files().get("data/a1.json")).members;
+  chk("不復活已認領的申請，不把未確認的新稿放到公開名錄",confirmed?.ok && late.error==="pending_changed" &&
+    members.length===1 && members[0].services[0]==="第1版" && ENV.PENDING_IMAGES.keys().every(k=>k.startsWith("live/")) &&
+    JSON.parse(gh.files().get("data/_pending.json")).length===0);
+
+  // 更早發生的交錯：已讀到舊票號，還沒讀取私有內容時，組長完成認領。
+  const again=await submit(3);
+  const bucket=ENV.PENDING_IMAGES;
+  const read=bucket.get.bind(bucket);
+  let claimed;
+  bucket.get=async (key,...args)=>{
+    if(key==="applicants/v1/"+again.pid+".json"){
+      bucket.get=read;
+      claimed=await (await post("/claim",{session:sLeaderB,pid:again.pid})).json();
+    }
+    return read(key,...args);
+  };
+  const duringRead=await submit(4);
+  chk("尚未讀到舊申請即被領走，保留原表單待核對，不另建一份待認領",claimed?.ok &&
+    duringRead.error==="pending_changed" && JSON.parse(gh.files().get("data/b1.json")).members.length===1 &&
+    JSON.parse(gh.files().get("data/_pending.json")).length===0);
+}
+
 console.log(`\n${fail===0 ? "✅ 全數通過" : "❌ 有失敗"}:${pass} 通過 / ${fail} 失敗\n`);
 process.exit(fail === 0 ? 0 : 1);

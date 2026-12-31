@@ -100,6 +100,7 @@ try{
   const stored = () => page.evaluate(marker => JSON.stringify([localStorage,sessionStorage]).includes(marker),marker);
   ok(!(await stored()), '待審內容不留在新舊快取或草稿');
   ok(await page.evaluate(()=>JSON.parse(localStorage.getItem("member-directory-draft-v2:other")).data[0].id === "old-draft"), '原有編輯內容保留');
+  await page.fill("#g-leader","共用裝置測試編輯");
   await page.click("#btn-save");
   ok(!(await stored()), '手動儲存也不能包含申請');
 
@@ -145,6 +146,7 @@ try{
   await page.waitForFunction(()=>document.querySelector("#pending-list").textContent.includes("私有儲存"));
   ok(privateReads.length === before && !await stored(), '舊版 Worker 繼續編輯已公開資料，待審區不回退至公開資料');
 
+  await page.fill("#g-leader","私人裝置測試編輯");
   await page.click("#btn-save");
   ok(await page.evaluate(k=>!!localStorage.getItem(k),tabDraft), "自行選擇私人裝置才持久保存草稿");
   await page.click("#btn-logout");

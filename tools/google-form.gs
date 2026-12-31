@@ -761,30 +761,19 @@ function reserveIntake_() {
   finally { if (held) { try { lock.releaseLock(); } catch (ignore) {} } }
 }
 
-function onNewMemberSubmit(e) {
-  var props = PropertiesService.getScriptProperties();
-  var relay = String(props.getProperty("RELAY_URL") || "").replace(/\/+$/, "");
-  var secret = props.getProperty("INTAKE_SECRET");
-  if (!relay || !secret) {
-    Logger.log("✗ 沒設 RELAY_URL / INTAKE_SECRET,這筆沒有送出");
-    notifyIntakeFailure_("(設定未完成)", "Apps Script 少了 RELAY_URL 或 INTAKE_SECRET",
-      "請到「專案設定 → 指令碼屬性」補上這兩筆,再跑一次 checkNewMemberSetup 確認。");
-    return;
-  }
-
-  if (!reserveIntake_()) {
-    Logger.log("申請太密集或無法核對數量，暫不轉送。請核對表單回應。");
-    if (mailOnce_("intake-window", 3600000)) notifyIntakeFailure_("(未傳送)", "申請轉送暫停",
-      "最近一小時已達轉送上限，或計數服務異常。原始回覆保留在 Google 表單，請核對這段時間的申請再補送。");
-    return;
-  }
-  if (!canAcceptPrivately_(relay)) {
-    Logger.log("未確認私有待認領功能，這筆僅保留在原表單，未傳送內容。");
-    notifyIntakeFailure_("(未傳送)", "未確認私有待認領功能", "確認 Worker 已部署並已接上私有 R2，再從原表單補送。");
-    return;
+/* 只整理原回覆與轉圖。檢查附件時不轉送、不寄信、不搬動原檔。 */
+function prepareNewMember_(response) {
+  // 使用按下送出時的時間，避免先送出的表單因為轉檔較久，反而蓋掉新版。
+  var stamp, invalidStamp = false;
+  if (typeof response.getTimestamp === "function") {
+    try {
+      var submitted = response.getTimestamp();
+      stamp = submitted && submitted.getTime();
+      invalidStamp = !stamp || !isFinite(stamp);
+    } catch (e) { invalidStamp = true; }
   }
   var byTitle = {};
-  var items = e.response.getItemResponses();
+  var items = response.getItemResponses();
   for (var i = 0; i < items.length; i++) {
     byTitle[normTitle_(items[i].getItem().getTitle())] = items[i].getResponse();
   }
@@ -822,9 +811,12 @@ function onNewMemberSubmit(e) {
      現在:表單上傳了幾張,就必須成功轉出幾張;任何一張失敗就**整筆不送**,
      資料與原檔都還在 Form/Drive,修好之後可以補送。
      ★ 商品照也不再先 .filter() —— 那會讓索引與原始欄位對不起來,查問題時找錯張。 */
-  var photoFails = [];
+  var photoFails = [], sourcePhotos = {};
+  if (photos.length > 1 || cards.length > 1 || products.length > 5) photoFails.push("照片張數超限");
   var conv = function (id, label, field) {
-    var url = driveImageDataUrl_(id, 900, label);
+    var original = {}, url = "";
+    try { url = driveImageDataUrl_(id, 900, label, original); } catch (ignore) {}
+    if (original.bytes && original.sha256) sourcePhotos[field] = original;
     if (!url) photoFails.push(field);
     return url;
   };
@@ -839,6 +831,56 @@ function onNewMemberSubmit(e) {
              "、名片 " + (cards.length ? (applicant.card ? "✓" : "✗") : "—") +
              "、商品 " + applicant.products.filter(String).length + "/" + prodIds.length + " 張");
 
+  return { applicant: applicant, photos: photos, cards: cards, products: products, photoFails: photoFails,
+           submittedAt:stamp, invalidStamp:invalidStamp, sourcePhotos:sourcePhotos };
+}
+
+function postNewMember_(relay, secret, applicant, prepared) {
+  // 明列欄位。不可把 prepared 中的雲端硬碟檔案 ID、檔名或連結送給發布服務。
+  var packet = {secret:secret, applicant:applicant};
+  if (prepared) {
+    if (prepared.invalidStamp || prepared.photoFails.length) throw new Error("收件檢查未通過");
+    packet.submittedAt = prepared.submittedAt;
+    packet.sourcePhotos = prepared.sourcePhotos;
+  }
+  return UrlFetchApp.fetch(relay + "/intake", {
+    method: "post",
+    contentType: "application/json",
+    payload: JSON.stringify(packet), followRedirects: false,
+    muteHttpExceptions: true,
+  });
+}
+
+function onNewMemberSubmit(e) {
+  var props = PropertiesService.getScriptProperties();
+  var relay = String(props.getProperty("RELAY_URL") || "").replace(/\/+$/, "");
+  var secret = props.getProperty("INTAKE_SECRET");
+  if (!relay || !secret) {
+    Logger.log("✗ 沒設 RELAY_URL / INTAKE_SECRET,這筆沒有送出");
+    notifyIntakeFailure_("(設定未完成)", "Apps Script 少了 RELAY_URL 或 INTAKE_SECRET",
+      "請到「專案設定 → 指令碼屬性」補上這兩筆,再跑一次 checkNewMemberSetup 確認。");
+    return;
+  }
+
+  if (!reserveIntake_()) {
+    Logger.log("申請太密集或無法核對數量，暫不轉送。請核對表單回應。");
+    if (mailOnce_("intake-window", 3600000)) notifyIntakeFailure_("(未傳送)", "申請轉送暫停",
+      "最近一小時已達轉送上限，或計數服務異常。原始回覆保留在 Google 表單，請核對這段時間的申請再補送。");
+    return;
+  }
+  if (!canAcceptPrivately_(relay)) {
+    Logger.log("未確認私有待認領功能，這筆僅保留在原表單，未傳送內容。");
+    notifyIntakeFailure_("(未傳送)", "未確認私有待認領功能", "確認 Worker 已部署並已接上私有 R2，再從原表單補送。");
+    return;
+  }
+  var prepared = prepareNewMember_(e.response);
+  var applicant = prepared.applicant, photoFails = prepared.photoFails;
+  var photos = prepared.photos, cards = prepared.cards, products = prepared.products;
+  if (prepared.invalidStamp) {
+    Logger.log("未取得原始送出時間，保留原回覆，請稍後補送。");
+    notifyIntakeFailure_(applicant.name, "送出時間無法確認", "請確認原表單回覆時間後補送，待認領區的資料仍然保留。");
+    return;
+  }
   if (photoFails.length) {
     Logger.log("✗ 這一筆【沒有】送出" +
                " —— 有上傳照片但轉檔失敗(" + photoFails.join("、") + ")。" +
@@ -851,12 +893,7 @@ function onNewMemberSubmit(e) {
 
   var res;
   try {
-    res = UrlFetchApp.fetch(relay + "/intake", {
-      method: "post",
-      contentType: "application/json",
-      payload: JSON.stringify({ secret: secret, applicant: applicant }), followRedirects: false,
-      muteHttpExceptions: true,
-    });
+    res = postNewMember_(relay, secret, applicant, prepared);
   } catch (err) {
     Logger.log("✗ 連不到發布服務:" + errText_(err) + "(回應仍在試算表裡,可請網管手動處理)");
     notifyIntakeFailure_(applicant.name, "連不到發布服務(Cloudflare Worker)",
@@ -872,6 +909,12 @@ function onNewMemberSubmit(e) {
   try { out = JSON.parse(body); } catch (err2) { out = null; }
 
   if (code === 200 && out && out.ok === true) {
+    if (out.orphanKeys) Logger.log("有舊稿檔案尚待清理，請管理員核對私有儲存盤點。");
+    if (out.ignoredOlder) {
+      Logger.log("待認領區已有較新版本，本次不覆蓋、不重複通知。");
+      return;
+    }
+    if (out.replaced) Logger.log("新版已通過質檢，取代先前 " + Number(out.replaced) + " 份待認領草稿。");
     Logger.log("✅ 已送進待認領區，照片 " + Number(out.photos || 0) + " 張，待認領共 " + Number(out.pending) + " 筆");
     /* 執行紀錄只顯示處理狀態，細節到有權限的後台查看。 */
     if (out.warnings && out.warnings.length) {
@@ -887,6 +930,8 @@ function onNewMemberSubmit(e) {
       why === "pending_image_store_unavailable" ? "Worker 還沒接上待認領照片的儲存空間(R2),請先完成設定再重送。" :
       why === "pending_image_too_large"         ? "照片超過單張上限,請用較小的圖或降低表單上傳解析度。" :
       why === "invalid_pending_image"           ? "照片格式不是名錄收得下的 JPEG/PNG/WebP。" :
+      why === "pending_changed"                 ? "送件時待認領資料已變動。請核對是否已經認領，避免重複發布。" :
+      why === "pending_write_uncertain"         ? "尚不能確認是否寫入，請先核對後台再決定是否補送。" :
       why === "pending_full"                    ? "待認領區已滿,請組長先認領或刪除幾筆再重送。" :
       why === "pending_entry_too_large"         ? "文字欄位太長,請縮短後重送。" :
       "請把這行紀錄提供給網管。";
@@ -911,47 +956,69 @@ function onNewMemberSubmit(e) {
   }
 }
 
-/* Drive 上的照片 → data:image/jpeg;base64,…(名錄後台認得的格式)。
-   用 Drive 的縮圖服務指定寬度,而不是原檔——手機照片動輒 3–5MB,原檔送不過去。
-   太大就再降一級寬度重試。
-
-   縮圖有三個實際會踩到的狀況,所以不是「一次拿不到就放棄」:
-   ① 表單剛上傳完就觸發,Drive 還沒把縮圖產出來,前幾秒問會是 404 —— 等一下再問。
-   ② 縮圖網址有兩種,不是每個環境兩種都通(見 thumbBlob_)—— 兩種都試。
-   ③ 有些檔案 Drive 始終不產縮圖 —— 退回用原檔,小張的照片這樣就夠了。
-   全部失敗才回傳空字串(照片沒了,其他資料照樣進待認領區),並在紀錄裡寫清楚卡在哪。 */
-function driveImageDataUrl_(fileId, maxWidth, label) {
-  /* 從 900 開始往下降,取**位元組上限之內能拿到的最大解析度**(不是「取最小的圖」)。
-     原本階梯是 [maxWidth, 600, 400],而呼叫端傳進來的 maxWidth 偏大,於是一張名片
-     進來 665KB。900px 寬的名片字仍然看得清楚,檔案約 80~150KB;拿不到才降到 700、500。
-     照片現在存在私有 R2、不進公開 repo,所以這個階梯只跟「畫質 vs 單張上限」有關,
-     與「同時能有幾筆待認領」已經完全脫鉤(見 worker 的 MAX_PENDING_ENTRY_BYTES)。 */
+/* 先用高解析度縮圖。PNG 過大時在 Google 內轉 JPEG，維持原檔不變。
+   同一張圖只要有一個版本合格就停止。全部失敗時由呼叫端擋下整筆申請。 */
+function driveImageDataUrl_(fileId, maxWidth, label, originalInfo) {
+  var tag = label || "照片";
   var widths = [Math.min(maxWidth || 900, 900), 700, 500];
-  var tag = (label || "照片") + "(" + fileId + ")";
-  var state = { code: 0, note: "" };
+  var state = { code: 0, note: "", originalInfo:originalInfo }, gotThumb = false, thumbTooLarge = false;
+  function tryThumb(blob) {
+    if (!blob) return "";
+    gotThumb = true;
+    var result = {};
+    var url = blobToDataUrl_(blob, result);
+    if (result.tooLarge) thumbTooLarge = true;
+    return url;
+  }
 
   for (var round = 0; round < 3; round++) {
-    if (round) Utilities.sleep(2000);   // ① 等 Drive 把縮圖產出來
-    var gotThumb = false;
+    if (round) Utilities.sleep(2000);   // 等待 Drive 產生縮圖
     for (var i = 0; i < widths.length; i++) {
-      var blob = thumbBlob_(fileId, widths[i], state);
-      if (!blob) continue;
-      gotThumb = true;
-      var out = blobToDataUrl_(blob, tag);
+      var out = tryThumb(thumbBlob_(fileId, widths[i], state));
       if (out) return out;
     }
-    if (gotThumb) break;   // 縮圖拿得到,只是每一級都太大 —— 再等也不會變小
+    if (gotThumb) break;
   }
 
-  try {   // ③ 縮圖始終拿不到,改用原檔
-    var out2 = blobToDataUrl_(DriveApp.getFileById(fileId).getBlob(), tag);
-    if (out2) { Logger.log("· " + tag + ":改用原檔(拿不到縮圖)"); return out2; }
-    Logger.log("⚠ " + tag + ":原檔超過上限(190KB)又沒有縮圖 —— 這一筆申請不會送出,請改用較小的圖重新上傳");
-  } catch (err2) {
-    Logger.log("⚠ " + tag + ":讀不到檔案(縮圖最後回 HTTP " + state.code + ")" + errText_(err2) +
-               (state.note ? "\n   " + state.note : "") +
-               "\n   多半是這個腳本還沒拿到 Drive 權限 —— 手動執行一次 checkPhotoAccess 重新授權。");
+  // 原檔有機會直接合格，或轉成 JPEG 後保留更多細節。龐大原檔只取縮圖。
+  var file, original = {}, readable = false;
+  try {
+    file = DriveApp.getFileById(fileId);
+    if (file.getSize() <= 10 * 1024 * 1024) {
+      var raw = file.getBlob();
+      readable = true;
+      if (originalInfo && !originalInfo.sha256) {
+        try {
+          var originalBytes = raw.getBytes();
+          originalInfo.bytes = originalBytes.length;
+          originalInfo.sha256 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, originalBytes)
+            .map(function (v) { return ("0" + (v & 255).toString(16)).slice(-2); }).join("");
+        } catch (ignoreDigest) {}
+      }
+      var full = blobToDataUrl_(raw, original);
+      if (full) return full;
+    } else { original.tooLarge = true; }
+  } catch (ignore) {}
+
+  // 大圖依序縮小，任何一個尺寸合格就停下。指定尺寸拿不到時再試 Drive 內建縮圖。
+  if (thumbTooLarge || original.tooLarge) {
+    var small = tryThumb(thumbBlob_(fileId, 400, state)) || tryThumb(thumbBlob_(fileId, 320, state)) ||
+                tryThumb(thumbBlob_(fileId, 240, state));
+    if (small) return small;
   }
+  if (file) {
+    try {
+      if (/^image\//i.test(file.getMimeType())) {
+        var fallback = tryThumb(file.getThumbnail());
+        if (fallback) return fallback;
+      }
+    } catch (ignore2) {}
+  }
+
+  // 不印出上傳檔案的識別碼、原始檔名或私人網址。
+  var reason = !gotThumb ? "未取得縮圖" : thumbTooLarge ? "縮圖超限" : "縮圖無法轉換";
+  var rawReason = !readable ? "原檔讀取失敗" : original.tooLarge ? "原檔超限" : "原檔無法轉換";
+  Logger.log("⚠ " + tag + "：" + reason + "，" + rawReason + "。未取得 190 KB 以內的有效圖片。");
   return "";
 }
 
@@ -965,12 +1032,20 @@ function driveImageDataUrl_(fileId, maxWidth, label) {
 function thumbBlob_(fileId, width, state) {
   try {
     var meta = UrlFetchApp.fetch(
-      "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + "?fields=thumbnailLink",
+      "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) +
+        (state.originalInfo ? "?fields=thumbnailLink,size,sha256Checksum" : "?fields=thumbnailLink"),
       { headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
     state.code = meta.getResponseCode();
     if (state.code === 200) {
       var link = "";
-      try { link = String(JSON.parse(meta.getContentText()).thumbnailLink || ""); }
+      try {
+        var info = JSON.parse(meta.getContentText());
+        link = String(info.thumbnailLink || "");
+        if (state.originalInfo && Number(info.size) > 0 && /^[a-f0-9]{64}$/i.test(info.sha256Checksum || "")) {
+          state.originalInfo.bytes = Number(info.size);
+          state.originalInfo.sha256 = info.sha256Checksum.toLowerCase();
+        }
+      }
       catch (e) { state.note = "縮圖資訊格式無法辨識"; }
       if (link) {
         // 結尾的 =s220 之類是尺寸參數,換成我們要的寬度。只有在最後一個「/」之後
@@ -1027,9 +1102,9 @@ function checkPhotoAccess() {
     var id = ids[k];
     try {
       var file = DriveApp.getFileById(id);
-      Logger.log("✓ Drive 讀得到:" + file.getName() + "(" + Math.round(file.getSize() / 1024) + " KB, " + file.getMimeType() + ")");
+      Logger.log("✓ Drive 讀得到第 " + (k + 1) + " 張圖片，" + Math.round(file.getSize() / 1024) + " KB");
     } catch (err) {
-      Logger.log("✗ Drive 讀不到 " + id + ":" + err);
+      Logger.log("✗ Drive 讀不到第 " + (k + 1) + " 張圖片");
       continue;
     }
     var state = { code: 0, note: "" };
@@ -1037,36 +1112,43 @@ function checkPhotoAccess() {
     Logger.log(thumb ? "   縮圖 ✓(" + thumb.getContentType() + ")"
                      : "   縮圖拿不到(最後回 HTTP " + state.code + (state.note ? "," + state.note : "") + "),會改用原檔");
     var url = driveImageDataUrl_(id, 900, "測試");
-    Logger.log(url ? "   → 轉出 " + Math.round(url.length / 1024) + " KB 的圖,這張沒問題 ✓"
+    Logger.log(url ? "   → 轉出 " + Math.round(Utilities.base64Decode(url.split(",")[1]).length / 1024) + " KB 的圖,這張沒問題 ✓"
                    : "   → 轉不出來 ✗(上面那行寫了原因)");
   }
   Logger.log("─────────────────────────────────────────────");
-  Logger.log("全部 ✓ 的話,重填一次表單照片就會跟著進待認領區了。");
+  Logger.log("這項檢查沒有轉送申請。補送前先核對待認領區及正式名錄，避免重複。");
 }
 
 /* 名錄只收這三種格式(Worker 的 DATA_IMG_RE 也是這樣把關),其餘一律先轉檔 */
 var DATA_URL_TYPES = { "image/jpeg": 1, "image/png": 1, "image/webp": 1 };
 
-/* 圖片 blob → data URL;超過 Worker 的單張上限就回空字串,讓呼叫端換小一級再試。
-   格式不對的先轉成 JPEG —— iPhone 預設拍的是 HEIC,直接送出去會被 Worker
-   當成不合格的照片默默丟掉,人只會看到「照片沒有進來」而查不出原因。
-   真的轉不了(例如把 PDF 傳到照片題)就回空字串,不要硬掰成 image/jpeg:
-   標錯型別送出去照樣過得了驗證,但名錄上會是一張破圖,更難查。 */
-function blobToDataUrl_(blob, tag) {
-  var type = String(blob.getContentType() || "");
-  if (!DATA_URL_TYPES[type]) {
-    try { blob = blob.getAs("image/jpeg"); type = "image/jpeg"; }
-    catch (err) {
-      Logger.log("⚠ " + (tag || "照片") + ":不是名錄收得下的圖片格式(" + (type || "未知") + "),略過");
-      return "";
+/* 上限以原始位元組計算，低於 Worker 的 200 KB。已合格的圖片不再轉檔。
+   只轉換圖片。轉換後重新檢查格式、檔頭及大小，避免空檔或改標籤的假 JPEG。 */
+function blobToDataUrl_(blob, result) {
+  try {
+    var type = String(blob.getContentType() || "").split(";")[0].trim().toLowerCase();
+    if (!/^image\//.test(type)) return "";
+    var bytes = blob.getBytes(), limit = 190 * 1024;
+    if (!bytes.length) return "";
+    if (bytes.length > limit) result.tooLarge = true;
+    if (!DATA_URL_TYPES[type] || (type === "image/png" && bytes.length > limit)) {
+      var jpeg = blob.getAs("image/jpeg");
+      if (jpeg.getContentType() !== "image/jpeg") return "";
+      type = "image/jpeg";
+      bytes = jpeg.getBytes();
     }
-  }
-  var bytes = blob.getBytes();
-  /* Worker 端單張上限是**解碼後 200KB**(PENDING_IMG_BYTES_MAX),這裡以同樣的單位
-     留一點餘裕。照片改存私有 R2 之後,7 張都保得住,不會再因為「單筆總額」而被
-     靜默丟掉其中幾張 —— 所以這裡也不再做任何總額判斷。 */
-  if (bytes.length > 190 * 1024) return "";
-  return "data:" + type + ";base64," + Utilities.base64Encode(bytes);
+    if (bytes.length > limit) { result.tooLarge = true; return ""; }
+    // Apps Script 的 Byte[] 可含負數，統一以無號位元組比對。
+    if (type === "image/jpeg" && (bytes.length < 4 || (bytes[0] & 255) !== 255 ||
+        (bytes[1] & 255) !== 216 || (bytes[2] & 255) !== 255 ||
+        (bytes[bytes.length-2] & 255) !== 255 || (bytes[bytes.length-1] & 255) !== 217)) return "";
+    if (type === "image/png" && (bytes.length < 8 || (bytes[0] & 255) !== 137 ||
+        bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71)) return "";
+    if (type === "image/webp" && (bytes.length < 12 ||
+        String.fromCharCode.apply(null, bytes.slice(0, 4)) !== "RIFF" ||
+        String.fromCharCode.apply(null, bytes.slice(8, 12)) !== "WEBP")) return "";
+    return "data:" + type + ";base64," + Utilities.base64Encode(bytes);
+  } catch (ignore) { return ""; }  // Google 轉檔失敗仍可換另一個尺寸或來源
 }
 
 /* 觸發器不見了(手動刪掉、或表單重建過)時用這個補回來。

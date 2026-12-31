@@ -480,7 +480,7 @@ hr("⑳ ★ /pending-photo 的授權與內容");
   const gh = new FakeGitHub(baseFiles()); gh.install();
   const r2 = new FakeR2(); const env = makeEnv(r2);
   const sViewer = await W.makeSession("x".repeat(48), { name:"v", role:"viewer", group:"" }, "fixture");
-  const raw = Buffer.alloc(3000, 7); raw.write("prev", 0);
+  const raw = jpegFixture(Buffer.alloc(3000, 7)); raw.write("prev", 6);
   const dataUrl = "data:image/jpeg;base64," + raw.toString("base64");
   await post(env, "/intake", { secret:"s3cret",
     applicant:{ name:"要預覽的人", title:"t", image: dataUrl, card: photoBytes(2000, "cardy") } });
