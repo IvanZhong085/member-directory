@@ -64,6 +64,8 @@ jobs:
 
       - name: 待認領照片（私有 R2）測試
         run: node tests/pending-r2.test.mjs
+      - name: 待認領照片質檢與新版取代
+        run: node tests/pending-quality.test.mjs
 
       - name: 待認領區容量測試
         run: node tests/capacity.test.mjs

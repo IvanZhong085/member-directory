@@ -408,7 +408,7 @@ async function handlePing(request, env){
               沒有這個欄位或值不同,代表 Worker 還沒更新到支援 R2 的版本 —— 部署時
               一定要先確認這一項,否則 Apps Script 送來的申請會被 503 擋下。 */
            pendingImages: env.PENDING_IMAGES ? PENDING_IMAGE_CAPABILITY : false,
-           privatePending: !!env.PENDING_IMAGES,
+           privatePending: !!env.PENDING_IMAGES, pendingImageCheck: !!env.PENDING_IMAGES,
            accountSession: true, photoConsent: true,
            /* 夥伴資料更新(/member-update*)。待審核存在同一個 R2 bucket 的 updates/ 底下,
               所以同樣跟著 binding 走、不寫死 true:沒綁 R2 時這幾支一律 503,回報 true
@@ -1157,6 +1157,16 @@ async function handleIntake(request, env){
      photoWarnings,讓組長在後台看得到「這一筆少了什麼」。 */
   const allowMissingPhotos = (body && body.allowMissingPhotos) === true;
   const parsed = await parsePendingPhotos(body && body.applicant);
+  if(parsed.ok){
+    for(const p of parsed.photos){
+      const checked = await preparePendingImage(p.bytes, p.mime, p.sha256);
+      if(!checked){
+        return json(env, {ok:false, error:"invalid_pending_image", reason:"structure",
+          field:p.field + (p.index >= 0 ? "[" + p.index + "]" : "")}, 400);
+      }
+      Object.assign(p, checked);
+    }
+  }
   if(!parsed.ok){
     if(!allowMissingPhotos){
       return json(env, { ok:false, error:parsed.error, field:parsed.field, reason:parsed.reason,
@@ -1587,9 +1597,12 @@ const CLAIM_IMG_EXT = { jpeg:"jpg", png:"png", webp:"webp" };
 async function resolvePendingPhotos(env, a, memberId, allowMissing){
   const files = [], names = { image:"", card:"", products:[] }, missing = [];
   const suffixOf = (field, index) => field === "product" ? "p" + (index + 1) : (field === "card" ? "card" : "x");
-  const record = (field, index, bytes, mime, sha) => {
-    const name = memberId + "_" + suffixOf(field, index) + "_" + sha.slice(0, 10) + "." + imgExtOf(mime);
-    files.push({ path: "images/" + name, contentB64: bytesToB64(bytes) });
+  const record = async (field, index, bytes, mime, sha) => {
+    // 早期收件尚未清理附加資訊。先核對私有原件，再以公開副本的內容命名。
+    const checked = await preparePendingImage(bytes, mime, sha);
+    if(!checked) return {ok:false, error:"photo_review_required", field};
+    const name = memberId + "_" + suffixOf(field, index) + "_" + checked.sha256.slice(0, 10) + "." + imgExtOf(mime);
+    files.push({ path: "images/" + name, contentB64: bytesToB64(checked.bytes) });
     if(field === "image") names.image = name;
     else if(field === "card") names.card = name;
     else names.products.push(name);
@@ -1638,7 +1651,8 @@ async function resolvePendingPhotos(env, a, memberId, allowMissing){
       if(h !== s.ref.sha256){
         return { ok:false, error:"pending_image_corrupt", field:label, reason:"sha256" };
       }
-      record(s.field, s.index, bytes, s.ref.mime, h);
+      const bad = await record(s.field, s.index, bytes, s.ref.mime, h);
+      if(bad) return bad;
     }
     if(missing.length && !allowMissing){
       /* 預設擋下。要在明知缺圖的情況下認領,必須由後台明確送 allowMissingImages,
@@ -1674,8 +1688,7 @@ async function resolvePendingPhotos(env, a, memberId, allowMissing){
     }
     const bytes = b64ToBytes(b64);
     const sha = await sha256Hex(bytes);
-    record(field, index, bytes, "image/" + m[1], sha);
-    return null;
+    return await record(field, index, bytes, "image/" + m[1], sha);
   };
   const slots2 = [{ v:a.image, f:"image", i:-1 }, { v:a.card, f:"card", i:-1 }];
   (Array.isArray(a.products) ? a.products.slice(0, 5) : []).forEach((v, i) => slots2.push({ v, f:"product", i }));
@@ -2077,6 +2090,34 @@ async function checkIndexInvariant(env, headers, o){
 // 圖檔公開前檢查常見的定位、拍攝與文字中繼資料。只檢查檔頭與區段，
 // 不推測照片像素裡的電話、住址等內容。看到不支援的格式，保留私有原件請管理員重匯。
 function canPublishImage(path, b){
+  return scanImage(path, b, null);
+}
+
+// 只有待認領的副本允許移除完整的中繼資料區段。一般發布、會員更新仍嚴格拒絕。
+// 不解壓、不重編影像區塊，也不嘗試補齊損毀的內容。修改後再走一次一般發布檢查。
+async function preparePendingImage(bytes, mime, sha256){
+  const path = "check." + imgExtOf(mime);
+  let dst, pos = 0, start = 0;
+  const skip = (a, b) => {
+    if(!dst) dst = new Uint8Array(bytes.length);
+    dst.set(bytes.subarray(start,a),pos);
+    pos += a - start;
+    start = b;
+  };
+  if(!scanImage(path, bytes, skip)) return null;
+  if(!dst) return {bytes, sha256};
+  dst.set(bytes.subarray(start),pos);
+  const out = dst.subarray(0, pos + bytes.length - start);
+  if(mime === "image/webp"){
+    new DataView(out.buffer).setUint32(4,out.length-8,true);
+    // VP8X 的旗標只移除 EXIF 和 XMP，保留透明度、色彩描述與動畫。
+    if(out.length >= 30 && String.fromCharCode(...out.subarray(12,16)) === "VP8X") out[20] &= ~0x0c;
+  }
+  if(!canPublishImage(path,out)) return null;
+  return {bytes:out, sha256:await sha256Hex(out)};
+}
+
+function scanImage(path, b, skip){
   const n = b.length;
   const tag = i => String.fromCharCode(...b.subarray(i, i + 4));
   const size = (i, le) => new DataView(b.buffer, b.byteOffset + i, 4).getUint32(0, le);
@@ -2084,14 +2125,19 @@ function canPublishImage(path, b){
     if(b[0] !== 255 || b[1] !== 216 || b[n-2] !== 255 || b[n-1] !== 217) return false;
     let scan = false;
     for(let i=2; i<n;){
+      const start = i;
       if(b[i++] !== 255){ if(!scan) return false; continue; }
       while(i<n && b[i] === 255) i++;
       const m = b[i++];
       if(m === 217) return scan && i === n;
       if(scan && (m === 0 || (m >= 208 && m <= 215))) continue;
-      if(m === 225 || m === 237 || m === 254 || i+2 > n) return false; // EXIF、XMP、IPTC、註解
+      if(i+2 > n) return false;
       const len = b[i]*256 + b[i+1];
       if(len < 2 || i + len > n) return false;
+      if(m === 225 || m === 237 || m === 254){ // EXIF、XMP、IPTC、註解
+        if(!skip) return false;
+        skip(start,i+len);
+      }
       if(m === 218) scan = true;
       i += len;
     }
@@ -2102,7 +2148,11 @@ function canPublishImage(path, b){
     let pixels = false;
     for(let i=8; i+12<=n;){
       const k = tag(i+4), len = size(i,false);
-      if(["eXIf","iTXt","zTXt","tEXt","tIME"].includes(k)) return false;
+      if(i+12+len > n) return false;
+      if(["eXIf","iTXt","zTXt","tEXt","tIME"].includes(k)){
+        if(!skip) return false;
+        skip(i,i+12+len);
+      }
       if(k === "IDAT") pixels = true;
       i += 12+len;
       if(k === "IEND") return pixels && len === 0 && i === n;
@@ -2113,9 +2163,14 @@ function canPublishImage(path, b){
     let pixels = false, i = 12;
     while(i+8<=n){
       const k = tag(i), len = size(i+4,true);
-      if(k === "EXIF" || k === "XMP ") return false;
+      const end = i + 8 + len + (len & 1);
+      if(end > n || (k === "VP8X" && (i !== 12 || len !== 10))) return false;
+      if(k === "EXIF" || k === "XMP "){
+        if(!skip) return false;
+        skip(i,end);
+      }
       if(k === "VP8 " || k === "VP8L" || k === "ANMF") pixels = true;
-      i += 8 + len + (len & 1);
+      i = end;
     }
     return pixels && i === n;
   }
