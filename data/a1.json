@@ -239,6 +239,45 @@
       "dataIssue": false,
       "updatedAt": "",
       "companyPosition": "業務"
+    },
+    {
+      "id": "g3_m_myb2s1th1qpv",
+      "number": "",
+      "name": "簡于翔",
+      "title": "土雞批發",
+      "services": [
+        "冷凍土雞批發",
+        "活雞批發"
+      ],
+      "targets": [
+        "任何有使用雞肉餐廳",
+        "中大型冷凍盤商",
+        "團購",
+        "食品加工廠"
+      ],
+      "have": [
+        "冷凍土雞",
+        "活雞買賣",
+        "飼料",
+        "分切加工"
+      ],
+      "want": [
+        "任何有使用雞肉餐廳",
+        "中大型冷凍盤商",
+        "團購",
+        "食品加工廠"
+      ],
+      "tagline": [
+        "雞肉都找于翔"
+      ],
+      "image": "g3_m_myb2s1th1qpv_x_58e42e2e6b.jpg",
+      "card": "",
+      "products": [],
+      "company": "鈞鮮食品有限公司",
+      "business_items": "冷凍批發",
+      "website": "",
+      "dataIssue": true,
+      "updatedAt": "2026-12-31T04:40:05.662Z"
     }
   ],
   "recruiting": [
