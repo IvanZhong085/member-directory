@@ -1210,6 +1210,46 @@ const GROUPS = [
         "dataIssue": false,
         "updatedAt": "",
         "companyPosition": "經理"
+      },
+      {
+        "id": "g10_m_myaukg426uu",
+        "number": "",
+        "name": "林泳成",
+        "title": "益生菌代工批發零售",
+        "services": [
+          "專利益生菌配方設計代工",
+          "專利益生菌少量貼牌批發",
+          "專利益生菌零售"
+        ],
+        "targets": [
+          "團媽、直播主、有實體通路",
+          "需要延伸開發產品的，品牌主"
+        ],
+        "have": [
+          "益生菌配方設計資源",
+          "藥局、診所實體通路",
+          "婦產科及骨科醫師"
+        ],
+        "want": [
+          "團媽、直播主、有實體通路",
+          "需要延伸開發產品的，品牌主"
+        ],
+        "tagline": [
+          "你把流量變現金",
+          "我把益生菌變明星"
+        ],
+        "image": "g10_m_myaukg426uu_x_c87585dc15.jpg",
+        "card": "g10_m_myaukg426uu_card_feca9326eb.jpg",
+        "products": [
+          "g10_m_myaukg426uu_p1_8f0423db7b.jpg",
+          "g10_m_myaukg426uu_p2_1fbc06e7b8.jpg",
+          "g10_m_myaukg426uu_p3_74d6a3f5f8.jpg"
+        ],
+        "company": "紘心生物科技有限公司",
+        "business_items": "",
+        "website": "https://healthy-sender.com",
+        "dataIssue": true,
+        "updatedAt": "2026-12-31T00:50:15.854Z"
       }
     ],
     "id": "g10",
